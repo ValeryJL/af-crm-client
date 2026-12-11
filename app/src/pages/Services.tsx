@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
 import type { ServiceDto, ClientDto } from '../api/crm';
-import { Wrench, MapPin, Search, ArrowUpRight, Plus, X, AlertCircle, Edit3 } from 'lucide-react';
+import { Wrench, MapPin, Search, ArrowUpRight, Plus, X, AlertCircle, Edit3, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export function Services() {
@@ -83,6 +83,19 @@ export function Services() {
         setShowModal(true);
     };
 
+    const handleDeleteService = async (service: ServiceDto, e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!service.id) return;
+        if (!window.confirm(`¿Dar de baja la sede "${service.nombre}"?`)) return;
+        try {
+            await crmApi.deleteService(service.id);
+            loadData();
+        } catch (err) {
+            console.error('Error deleting service:', err);
+            alert('No se pudo eliminar la sede.');
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!form.clientId || !form.nombre || !form.direccionFisica) return;
@@ -106,7 +119,7 @@ export function Services() {
         }
     };
 
-    const filtered = services.filter(s => 
+    const filtered = services.filter(s =>
         s.nombre.toLowerCase().includes(query.toLowerCase()) ||
         (s.clientRazonSocial && s.clientRazonSocial.toLowerCase().includes(query.toLowerCase())) ||
         s.direccionFisica.toLowerCase().includes(query.toLowerCase())
@@ -188,7 +201,7 @@ export function Services() {
                                     const isOverdue = service.slaStatus === 'OVERDUE';
                                     const isUpcoming = service.slaStatus === 'UPCOMING';
                                     return (
-                                        <tr 
+                                        <tr
                                             key={service.id}
                                             onClick={() => navigate(`/services/${service.id}`)}
                                             className="hover:bg-slate-100 dark:hover:bg-[#282a2d] cursor-pointer transition-colors"
@@ -217,8 +230,8 @@ export function Services() {
                                                     </span>
                                                 ) : (
                                                     <span className={`inline-flex items-center px-2 py-0.5 rounded-none text-[10px] font-mono font-black border uppercase tracking-wider ${
-                                                        isOverdue 
-                                                            ? 'bg-rose-500/10 text-rose-500 border-rose-500/30' 
+                                                        isOverdue
+                                                            ? 'bg-rose-500/10 text-rose-500 border-rose-500/30'
                                                             : isUpcoming
                                                                 ? 'bg-amber-500/10 text-amber-500 border-amber-500/30'
                                                                 : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
@@ -237,16 +250,16 @@ export function Services() {
                                                         </span>
                                                         {service.diasParaVisita !== undefined && service.diasParaVisita !== null && (
                                                             <span className={`text-[10px] ${
-                                                                service.diasParaVisita < 0 
-                                                                    ? 'text-rose-500 font-bold' 
-                                                                    : service.diasParaVisita <= (service.diasAvisoAlerta || 7) 
-                                                                        ? 'text-amber-500 font-bold' 
+                                                                service.diasParaVisita < 0
+                                                                    ? 'text-rose-500 font-bold'
+                                                                    : service.diasParaVisita <= (service.diasAvisoAlerta || 7)
+                                                                        ? 'text-amber-500 font-bold'
                                                                         : 'text-slate-400'
                                                             }`}>
-                                                                ({service.diasParaVisita < 0 
-                                                                    ? `${Math.abs(service.diasParaVisita)}d venc.` 
-                                                                    : service.diasParaVisita === 0 
-                                                                        ? 'hoy' 
+                                                                ({service.diasParaVisita < 0
+                                                                    ? `${Math.abs(service.diasParaVisita)}d venc.`
+                                                                    : service.diasParaVisita === 0
+                                                                        ? 'hoy'
                                                                         : `en ${service.diasParaVisita}d`})
                                                             </span>
                                                         )}
@@ -264,7 +277,14 @@ export function Services() {
                                                     >
                                                         <Edit3 className="w-3.5 h-3.5" />
                                                     </button>
-                                                    <button 
+                                                    <button
+                                                        onClick={(e) => handleDeleteService(service, e)}
+                                                        className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-slate-200 dark:hover:bg-[#282a2d] transition-colors"
+                                                        title="Eliminar Sede"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
                                                         className="p-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-white"
                                                         title="Ver Detalle Sede"
                                                     >

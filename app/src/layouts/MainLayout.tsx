@@ -1,7 +1,7 @@
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
-import { 
+import {
     Menu, User, LayoutDashboard, Moon, Sun, LogOut, Settings as SettingsIcon,
-    Building2, Wrench, HardHat, FileText, Search, Bell, X, Calendar
+    Building2, Wrench, HardHat, FileText, Search, Bell, Calendar, Layers
 } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
@@ -32,7 +32,7 @@ export function MainLayout() {
             try {
                 const res = await crmApi.getAlerts();
                 setAlertsCount(res.data.length);
-            } catch (e) {
+            } catch {
                 // Ignore silent
             }
         };
@@ -69,6 +69,7 @@ export function MainLayout() {
                 { to: "/clients", icon: Building2, label: "Clientes (Visión 360°)" },
                 { to: "/services", icon: Wrench, label: "Sedes & Contratos" },
                 { to: "/equipments", icon: HardHat, label: "Parque de Equipos" },
+                { to: "/equipment-profiles", icon: Layers, label: "Perfiles de Equipo" },
             ]
         },
         {
@@ -82,13 +83,17 @@ export function MainLayout() {
 
     return (
         <div className="h-screen h-[100dvh] w-screen bg-[#f1f3f5] dark:bg-[#141517] flex flex-col font-sans transition-colors duration-150 overflow-hidden">
-            <CommandPalette isOpen={paletteOpen} onClose={() => setPaletteOpen(false)} />
+            <CommandPalette
+                isOpen={paletteOpen}
+                onClose={() => setPaletteOpen(false)}
+                onToggle={() => setPaletteOpen(prev => !prev)}
+            />
 
             {/* Barra de Título Superior en Color de Acento AF / Charcoal */}
             <header className="bg-[#2d3033] dark:bg-[#1c1d1f] text-white border-b border-[#3f4246] dark:border-[#2a2c2e] shrink-0 z-30 h-14 flex items-center justify-between px-3 sm:px-5 shadow-xs">
                 <div className="flex items-center gap-3">
-                    <button 
-                        onClick={() => setSidebarOpen(!sidebarOpen)} 
+                    <button
+                        onClick={() => setSidebarOpen(!sidebarOpen)}
                         className="p-1.5 hover:bg-white/10 text-slate-300 hover:text-white rounded-none transition-colors"
                         title="Alternar Menú Lateral"
                     >
@@ -96,10 +101,10 @@ export function MainLayout() {
                     </button>
 
                     <Link to="/" className="flex items-center gap-2.5">
-                        <img 
-                            src={afLogo} 
-                            alt="AF Construcciones" 
-                            className="h-7 w-auto object-contain filter brightness-110" 
+                        <img
+                            src={afLogo}
+                            alt="AF Construcciones"
+                            className="h-7 w-auto object-contain filter brightness-110"
                         />
                         <div className="flex items-center gap-2">
                             <span className="font-heading font-black text-base tracking-tight text-white leading-none">
@@ -251,7 +256,7 @@ export function MainLayout() {
                         {sidebarOpen ? (
                             <>
                                 <span className="font-bold text-slate-300">AF Construcciones</span>
-                                <span className="font-mono text-[9px] text-amber-400">v2.3-industrial</span>
+                                <span className="font-mono text-[9px] text-amber-400">v2.4-industrial</span>
                             </>
                         ) : (
                             <span className="font-bold text-center w-full text-amber-400">AF</span>

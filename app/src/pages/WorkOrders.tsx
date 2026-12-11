@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
 import type { WorkOrderDto, ServiceDto } from '../api/crm';
-import { 
-    FileText, Plus, CheckCircle2, Clock, Play, Check, 
-    ArrowUpRight, AlertTriangle, UserCheck, Calendar, Filter, Kanban, Table as TableIcon, X, Edit3
+import {
+    Plus, Play, Check, ArrowUpRight, Calendar, Kanban, Table as TableIcon, X, Edit3, Trash2
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -73,15 +72,35 @@ export function WorkOrders() {
         setShowCreateModal(true);
     };
 
+    const handleDeleteOrder = async (wo: WorkOrderDto, e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!wo.id) return;
+        if (!window.confirm(`¿Confirmás eliminar permanentemente la orden ${wo.numeroOt || `#${wo.id}`}?`)) return;
+        try {
+            await crmApi.deleteWorkOrder(wo.id);
+            loadData();
+        } catch (err) {
+            console.error('Error deleting work order:', err);
+            alert('No se pudo eliminar la orden de trabajo.');
+        }
+    };
+
     const handleSaveOrder = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!orderForm.serviceId || !orderForm.descripcion) return;
 
+        const payload: Partial<WorkOrderDto> = {
+            ...orderForm,
+            fechaProgramada: orderForm.fechaProgramada
+                ? (orderForm.fechaProgramada.includes('T') ? orderForm.fechaProgramada : `${orderForm.fechaProgramada}T09:00:00`)
+                : undefined
+        };
+
         try {
             if (editingOrder && editingOrder.id) {
-                await crmApi.updateWorkOrder(editingOrder.id, orderForm);
+                await crmApi.updateWorkOrder(editingOrder.id, payload);
             } else {
-                await crmApi.createWorkOrder(orderForm as WorkOrderDto);
+                await crmApi.createWorkOrder(payload as WorkOrderDto);
             }
             setShowCreateModal(false);
             setEditingOrder(null);
@@ -136,8 +155,8 @@ export function WorkOrders() {
                         <button
                             onClick={() => setViewMode('KANBAN')}
                             className={`flex items-center gap-1.5 px-3 py-1 font-heading font-bold uppercase text-[10px] tracking-wider rounded-none transition-all ${
-                                viewMode === 'KANBAN' 
-                                    ? 'bg-amber-600 text-white' 
+                                viewMode === 'KANBAN'
+                                    ? 'bg-amber-600 text-white'
                                     : 'text-slate-400 hover:text-white'
                             }`}
                         >
@@ -147,8 +166,8 @@ export function WorkOrders() {
                         <button
                             onClick={() => setViewMode('TABLE')}
                             className={`flex items-center gap-1.5 px-3 py-1 font-heading font-bold uppercase text-[10px] tracking-wider rounded-none transition-all ${
-                                viewMode === 'TABLE' 
-                                    ? 'bg-amber-600 text-white' 
+                                viewMode === 'TABLE'
+                                    ? 'bg-amber-600 text-white'
                                     : 'text-slate-400 hover:text-white'
                             }`}
                         >
@@ -187,7 +206,7 @@ export function WorkOrders() {
 
                                 <div className="space-y-2.5 flex-1 overflow-y-auto">
                                     {colOrders.map((wo) => (
-                                        <div 
+                                        <div
                                             key={wo.id}
                                             className="bg-slate-50 dark:bg-[#141517] p-3 rounded-none border border-slate-200 dark:border-[#333639] space-y-2 hover:border-amber-500 dark:hover:border-amber-500 transition-colors shadow-xs"
                                         >
@@ -212,7 +231,7 @@ export function WorkOrders() {
                                             </p>
 
                                             <div className="pt-2 border-t border-slate-200 dark:border-[#333639] flex items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-1.5">
                                                     <button
                                                         onClick={() => navigate(`/work-orders/${wo.id}/report`)}
                                                         className="text-xs font-heading font-bold text-amber-500 hover:text-amber-400 flex items-center gap-1 uppercase tracking-wider"
@@ -226,6 +245,13 @@ export function WorkOrders() {
                                                         title="Editar Orden de Trabajo"
                                                     >
                                                         <Edit3 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
+                                                        onClick={(e) => handleDeleteOrder(wo, e)}
+                                                        className="p-1 text-slate-400 hover:text-rose-500 rounded-none transition-colors"
+                                                        title="Eliminar Orden de Trabajo"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
                                                     </button>
                                                 </div>
 
@@ -290,8 +316,8 @@ export function WorkOrders() {
                                     </td>
                                     <td className="px-5 py-3.5 text-center">
                                         <span className={`text-[10px] font-mono font-black uppercase px-2 py-0.5 rounded-none border ${
-                                            wo.estado === 'COMPLETADA' 
-                                                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' 
+                                            wo.estado === 'COMPLETADA'
+                                                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
                                                 : wo.estado === 'EN_CURSO'
                                                     ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
                                                     : 'bg-slate-100 dark:bg-[#141517] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-[#333639]'
@@ -304,14 +330,21 @@ export function WorkOrders() {
                                     </td>
                                     <td className="px-5 py-3.5 text-right">
                                         <div className="flex items-center justify-end gap-2">
-                                            <button 
+                                            <button
                                                 onClick={(e) => { e.stopPropagation(); handleOpenEdit(wo); }}
                                                 className="p-1 hover:bg-slate-200 dark:hover:bg-[#282a2d] text-slate-400 hover:text-amber-500 rounded-none transition-colors"
                                                 title="Editar OT"
                                             >
                                                 <Edit3 className="w-3.5 h-3.5" />
                                             </button>
-                                            <button 
+                                            <button
+                                                onClick={(e) => handleDeleteOrder(wo, e)}
+                                                className="p-1 hover:bg-slate-200 dark:hover:bg-[#282a2d] text-slate-400 hover:text-rose-500 rounded-none transition-colors"
+                                                title="Eliminar OT"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
                                                 onClick={() => navigate(`/work-orders/${wo.id}/report`)}
                                                 className="px-3 py-1 bg-amber-600 hover:bg-amber-500 text-white text-xs font-heading font-bold rounded-none uppercase tracking-wider transition-colors"
                                             >
@@ -371,7 +404,7 @@ export function WorkOrders() {
                                     >
                                         <option value="PREVENTIVO">Mantenimiento Preventivo</option>
                                         <option value="CORRECTIVO">Reparación Correctiva</option>
-                                        <option value="SERVICE_MAYOR">Service Mayor (Horas Críticas)</option>
+                                        <option value="SERVICE_MAYOR">Service Mayor (Overhaul)</option>
                                         <option value="INSPECCION">Inspección de Rutina</option>
                                     </select>
                                 </div>

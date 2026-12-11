@@ -149,12 +149,148 @@ export function WeeklyPlanner() {
     // Work Orders unassigned or without scheduled date
     const unscheduledOrders = workOrders.filter(wo => !wo.fechaProgramada);
 
-    // Generate Automatic Maintenance Suggestions based on Equipments & Services
+    // Helper: compute current period [start, end] for a calendar frequency
+    const getPeriodBounds = (freq?: string): { start: Date; end: Date } | null => {
+        if (!freq || freq === 'NINGUNA' || freq === 'A_DEMANDA') return null;
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth();
+
+        switch (freq) {
+            case 'SEMANAL': {
+                const day = now.getDay();
+                const diffToMon = now.getDate() - day + (day === 0 ? -6 : 1);
+                const start = new Date(year, month, diffToMon, 0, 0, 0, 0);
+                const end = new Date(start);
+                end.setDate(start.getDate() + 6);
+                end.setHours(23, 59, 59, 999);
+                return { start, end };
+            }
+            case 'QUINCENAL': {
+                const inFirstHalf = now.getDate() <= 15;
+                const start = new Date(year, month, inFirstHalf ? 1 : 16, 0, 0, 0, 0);
+                const end = inFirstHalf
+                    ? new Date(year, month, 15, 23, 59, 59, 999)
+                    : new Date(year, month + 1, 0, 23, 59, 59, 999);
+                return { start, end };
+            }
+            case 'MENSUAL':
+                return {
+                    start: new Date(year, month, 1, 0, 0, 0, 0),
+                    end: new Date(year, month + 1, 0, 23, 59, 59, 999)
+                };
+            case 'BIMESTRAL': {
+                const startMonth = Math.floor(month / 2) * 2;
+                return {
+                    start: new Date(year, startMonth, 1, 0, 0, 0, 0),
+                    end: new Date(year, startMonth + 2, 0, 23, 59, 59, 999)
+                };
+            }
+            case 'TRIMESTRAL': {
+                const startMonth = Math.floor(month / 3) * 3;
+                return {
+                    start: new Date(year, startMonth, 1, 0, 0, 0, 0),
+                    end: new Date(year, startMonth + 3, 0, 23, 59, 59, 999)
+                };
+            }
+            case 'SEMESTRAL': {
+                const startMonth = month < 6 ? 0 : 6;
+                return {
+                    start: new Date(year, startMonth, 1, 0, 0, 0, 0),
+                    end: new Date(year, startMonth + 6, 0, 23, 59, 59, 999)
+                };
+            }
+            case 'ANUAL':
+                return {
+                    start: new Date(year, 0, 1, 0, 0, 0, 0),
+                    end: new Date(year, 11, 31, 23, 59, 59, 999)
+                };
+            default:
+                return {
+                    start: new Date(year, month, 1, 0, 0, 0, 0),
+                    end: new Date(year, month + 1, 0, 23, 59, 59, 999)
+                };
+        }
+    };
+
+    const isDateInRange = (isoDate: string | undefined, bounds: { start: Date; end: Date }): boolean => {
+        if (!isoDate) return false;
+        const parsed = new Date(isoDate.includes('T') ? isoDate : `${isoDate}T12:00:00`);
+        if (isNaN(parsed.getTime())) return false;
+        return parsed >= bounds.start && parsed <= bounds.end;
+    };
+
+    // Check if service already has a visit completed OR an open/scheduled WO in the current period
+    const isServiceCoveredInCurrentPeriod = (service: ServiceDto | undefined, freq?: string): boolean => {
+        if (!service?.id) return false;
+        const effectiveFreq = freq || service.frecuenciaVisita;
+        const bounds = getPeriodBounds(effectiveFreq);
+        if (!bounds) return true;
+
+        // 1. Already visited during this period
+        if (isDateInRange(service.fechaUltimaVisita, bounds)) {
+            return true;
+        }
+
+        // 2. Already has a non-cancelled Work Order in this period (completed, in-progress, scheduled or pending)
+        const serviceWos = workOrders.filter(wo => wo.serviceId === service.id && wo.estado !== 'CANCELADA');
+        for (const wo of serviceWos) {
+            if (wo.estado === 'PENDIENTE' || wo.estado === 'ASIGNADA' || wo.estado === 'EN_CURSO') {
+                return true;
+            }
+            if (wo.estado === 'COMPLETADA') {
+                const refDate = wo.fechaFinalizacion || wo.fechaProgramada || wo.fechaInicioReal;
+                if (isDateInRange(refDate, bounds)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    // Generate Automatic Maintenance Suggestions ONLY for services NOT done/scheduled in the current period
     const generateSuggestions = (): SuggestionItem[] => {
         const suggestions: SuggestionItem[] = [];
+        const suggestedServiceIds = new Set<number>();
 
+        // 1. Prioritize Services with contractual calendar frequency not covered in current period
+        for (const s of services) {
+            if (!s.id || s.activo === false) continue;
+            if (!s.frecuenciaVisita || s.frecuenciaVisita === 'A_DEMANDA') continue;
+
+            if (isServiceCoveredInCurrentPeriod(s, s.frecuenciaVisita)) {
+                continue;
+            }
+
+            suggestedServiceIds.add(s.id);
+            const isOverdue = s.slaStatus === 'OVERDUE';
+            suggestions.push({
+                id: `srv-${s.id}`,
+                serviceId: s.id,
+                serviceNombre: s.nombre,
+                clientRazonSocial: s.clientRazonSocial || 'Cliente',
+                motivo: isOverdue
+                    ? `Visita ${s.frecuenciaVisita} vencida (no realizada en el período)`
+                    : `Pendiente del período (${s.frecuenciaVisita})`,
+                tipo: 'PREVENTIVO',
+                severidad: isOverdue ? 'ALTA' : 'MEDIA'
+            });
+        }
+
+        // 2. Equipments with calendar periodicity on services not yet covered/suggested
         for (const eq of equipments) {
-            if (eq.periodicidadRegular && eq.periodicidadRegular !== 'NINGUNA' && eq.periodicidadRegular !== 'A_DEMANDA') {
+            if (eq.activo === false) continue;
+            const parentService = services.find(s => s.id === eq.serviceId);
+
+            if (
+                eq.periodicidadRegular &&
+                eq.periodicidadRegular !== 'NINGUNA' &&
+                eq.periodicidadRegular !== 'A_DEMANDA' &&
+                eq.periodicidadRegular !== 'HORAS' &&
+                !suggestedServiceIds.has(eq.serviceId) &&
+                !isServiceCoveredInCurrentPeriod(parentService, eq.periodicidadRegular)
+            ) {
+                suggestedServiceIds.add(eq.serviceId);
                 suggestions.push({
                     id: `eq-reg-${eq.id}`,
                     serviceId: eq.serviceId,
@@ -162,39 +298,10 @@ export function WeeklyPlanner() {
                     equipmentNombre: eq.nombre,
                     serviceNombre: eq.serviceNombre || 'Sede',
                     clientRazonSocial: eq.clientRazonSocial || 'Cliente',
-                    motivo: `Mantenimiento Preventivo Regular (${eq.periodicidadRegular}${eq.intervaloHorasRegular ? ` / ${eq.intervaloHorasRegular} hs` : ''})`,
+                    motivo: `Preventivo ${eq.periodicidadRegular} pendiente en el período`,
                     tipo: 'PREVENTIVO',
                     severidad: 'MEDIA'
                 });
-            }
-            if (eq.periodicidadServiceMayor && eq.periodicidadServiceMayor !== 'NINGUNA') {
-                suggestions.push({
-                    id: `eq-may-${eq.id}`,
-                    serviceId: eq.serviceId,
-                    equipmentId: eq.id,
-                    equipmentNombre: eq.nombre,
-                    serviceNombre: eq.serviceNombre || 'Sede',
-                    clientRazonSocial: eq.clientRazonSocial || 'Cliente',
-                    motivo: `Service Mayor / Overhaul Programado (${eq.periodicidadServiceMayor}${eq.intervaloHorasService ? ` / ${eq.intervaloHorasService} hs` : ''})`,
-                    tipo: 'SERVICE_MAYOR',
-                    severidad: 'ALTA'
-                });
-            }
-        }
-
-        for (const s of services) {
-            if (s.slaStatus === 'OVERDUE' || s.slaStatus === 'UPCOMING') {
-                if (!suggestions.some(sug => sug.serviceId === s.id)) {
-                    suggestions.push({
-                        id: `srv-${s.id}`,
-                        serviceId: s.id!,
-                        serviceNombre: s.nombre,
-                        clientRazonSocial: s.clientRazonSocial || 'Cliente',
-                        motivo: s.slaStatus === 'OVERDUE' ? 'Visita Periódica Vencida por SLA' : 'Próxima Visita Preventiva según SLA',
-                        tipo: 'PREVENTIVO',
-                        severidad: s.slaStatus === 'OVERDUE' ? 'ALTA' : 'MEDIA'
-                    });
-                }
             }
         }
 

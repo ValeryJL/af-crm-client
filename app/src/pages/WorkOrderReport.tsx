@@ -1,58 +1,58 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
-import type { WorkOrderDto, ServiceDto } from '../api/crm';
+import type { WorkOrderDto, EquipmentDto, VisitFieldSchema } from '../api/crm';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-    ArrowLeft, CheckCircle2, Check, Wrench, Gauge, FileText 
+import {
+    ArrowLeft, CheckCircle2, Wrench, Gauge, FileText, Link2, HardHat, Settings2
 } from 'lucide-react';
 
 export function WorkOrderReport() {
     const { id } = useParams<{ id: string }>();
     const [order, setOrder] = useState<WorkOrderDto | null>(null);
-    const [service, setService] = useState<ServiceDto | null>(null);
+    const [equipments, setEquipments] = useState<EquipmentDto[]>([]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const navigate = useNavigate();
 
-    // Field Report Mobile State
-    const [horometro, setHorometro] = useState<number>(0);
-    const [tension, setTension] = useState<string>('380V');
-    const [frecuencia, setFrecuencia] = useState<string>('50.0 Hz');
-    const [presionAceite, setPresionAceite] = useState<string>('4.5 bar');
-    const [tempMotor, setTempMotor] = useState<string>('82 °C');
-    const [nivelCombustible, setNivelCombustible] = useState<string>('85%');
+    // Dynamic per-equipment report state: equipmentId -> { fieldKey: value }
+    // Starts completely EMPTY (no hardcoded defaults!) unless already saved on the OT
+    const [equipmentReports, setEquipmentReports] = useState<Record<string, Record<string, any>>>({});
     const [repuestosReemplazados, setRepuestosReemplazados] = useState<Record<string, boolean>>({});
     const [firmaNombre, setFirmaNombre] = useState<string>('');
     const [firmaDni, setFirmaDni] = useState<string>('');
     const [observaciones, setObservaciones] = useState<string>('');
 
     useEffect(() => {
-        if (id) loadData(parseInt(id));
+        if (id) loadData(parseInt(id, 10));
     }, [id]);
 
     const loadData = async (orderId: number) => {
         try {
             setLoading(true);
             const woRes = await crmApi.getWorkOrderById(orderId);
-            setOrder(woRes.data);
+            const wo = woRes.data;
+            setOrder(wo);
 
-            if (woRes.data.serviceId) {
-                const sRes = await crmApi.getServiceById(woRes.data.serviceId);
-                setService(sRes.data);
+            if (wo.equipments && wo.equipments.length > 0) {
+                setEquipments(wo.equipments);
+            } else if (wo.serviceId) {
+                const sRes = await crmApi.getServiceById(wo.serviceId);
+                setEquipments(sRes.data.equipments || []);
             }
 
-            if (woRes.data.formDataReporte) {
-                const rep = woRes.data.formDataReporte;
-                if (rep.horometro) setHorometro(rep.horometro);
-                if (rep.tension) setTension(rep.tension);
-                if (rep.frecuencia) setFrecuencia(rep.frecuencia);
-                if (rep.presionAceite) setPresionAceite(rep.presionAceite);
-                if (rep.tempMotor) setTempMotor(rep.tempMotor);
-                if (rep.nivelCombustible) setNivelCombustible(rep.nivelCombustible);
+            if (wo.formDataReporte?.equipmentReports) {
+                setEquipmentReports(wo.formDataReporte.equipmentReports);
             }
-            if (woRes.data.firmaClienteNombre) setFirmaNombre(woRes.data.firmaClienteNombre);
-            if (woRes.data.firmaClienteDni) setFirmaDni(woRes.data.firmaClienteDni);
-            if (woRes.data.observacionesCierre) setObservaciones(woRes.data.observacionesCierre);
+            if (wo.partesReemplazadas) {
+                const parsedParts: Record<string, boolean> = {};
+                Object.entries(wo.partesReemplazadas).forEach(([k, v]) => {
+                    parsedParts[k] = Boolean(v);
+                });
+                setRepuestosReemplazados(parsedParts);
+            }
+            if (wo.firmaClienteNombre) setFirmaNombre(wo.firmaClienteNombre);
+            if (wo.firmaClienteDni) setFirmaDni(wo.firmaClienteDni);
+            if (wo.observacionesCierre) setObservaciones(wo.observacionesCierre);
         } catch (e) {
             console.error('Error loading report:', e);
         } finally {
@@ -60,20 +60,26 @@ export function WorkOrderReport() {
         }
     };
 
+    const setFieldValue = (eqId: number, fieldKey: string, val: any) => {
+        const keyStr = String(eqId);
+        setEquipmentReports((prev) => ({
+            ...prev,
+            [keyStr]: {
+                ...(prev[keyStr] || {}),
+                [fieldKey]: val
+            }
+        }));
+    };
+
     const handleCompleteReport = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!order) return;
+        if (!order?.id) return;
 
         try {
             setSaving(true);
             const reportPayload: Partial<WorkOrderDto> = {
                 formDataReporte: {
-                    horometro,
-                    tension,
-                    frecuencia,
-                    presionAceite,
-                    tempMotor,
-                    nivelCombustible,
+                    equipmentReports,
                     timestamp: new Date().toISOString()
                 },
                 partesReemplazadas: repuestosReemplazados,
@@ -82,8 +88,8 @@ export function WorkOrderReport() {
                 observacionesCierre: observaciones
             };
 
-            await crmApi.completeWorkOrder(order.id!, reportPayload);
-            alert('¡Orden de trabajo completada y ciclo SLA preventivo actualizado!');
+            await crmApi.completeWorkOrder(order.id, reportPayload);
+            alert('¡Orden de trabajo completada! SLA, atributos correlacionados y consumibles actualizados.');
             navigate('/work-orders');
         } catch (e) {
             console.error('Error completing work order:', e);
@@ -93,17 +99,70 @@ export function WorkOrderReport() {
         }
     };
 
-    if (loading) return <div className="py-16 text-center text-xs font-mono text-slate-400 uppercase tracking-widest">Cargando reporte de campo...</div>;
-    if (!order) return <div className="py-16 text-center text-slate-400 text-xs">Orden de trabajo no encontrada</div>;
+    if (loading) {
+        return <div className="py-16 text-center text-xs font-mono text-slate-400 uppercase tracking-widest">Cargando reporte de campo...</div>;
+    }
+    if (!order) {
+        return <div className="py-16 text-center text-slate-400 text-xs">Orden de trabajo no encontrada</div>;
+    }
 
     const isCompleted = order.estado === 'COMPLETADA';
 
+    const renderFieldInput = (eqId: number, field: VisitFieldSchema, currentVal: any) => {
+        if (field.type === 'boolean') {
+            const strVal = currentVal === true ? 'true' : currentVal === false ? 'false' : '';
+            return (
+                <select
+                    disabled={isCompleted}
+                    required={Boolean(field.required)}
+                    value={strVal}
+                    onChange={(e) => {
+                        const v = e.target.value;
+                        setFieldValue(eqId, field.key, v === '' ? undefined : v === 'true');
+                    }}
+                    className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                >
+                    <option value="">-- Seleccionar --</option>
+                    <option value="true">Sí / OK</option>
+                    <option value="false">No / Con novedad</option>
+                </select>
+            );
+        }
+
+        if (field.type === 'number') {
+            return (
+                <input
+                    type="number"
+                    step="any"
+                    disabled={isCompleted}
+                    required={Boolean(field.required)}
+                    placeholder={field.unit ? `Ingresar (${field.unit})` : 'Ingresar valor'}
+                    value={currentVal ?? ''}
+                    onChange={(e) => setFieldValue(eqId, field.key, e.target.value === '' ? '' : parseFloat(e.target.value))}
+                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                />
+            );
+        }
+
+        return (
+            <input
+                type="text"
+                disabled={isCompleted}
+                required={Boolean(field.required)}
+                placeholder={field.unit ? `Ingresar (${field.unit})` : 'Ingresar valor'}
+                value={currentVal ?? ''}
+                onChange={(e) => setFieldValue(eqId, field.key, e.target.value)}
+                className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+            />
+        );
+    };
+
     return (
-        <div className="max-w-3xl mx-auto space-y-5 pb-12 animate-fade-in">
+        <div className="max-w-4xl mx-auto space-y-5 pb-12 animate-fade-in">
             {/* Top Navigation */}
             <div className="flex items-center gap-3 pb-4 border-b border-slate-300 dark:border-[#333639]">
-                <button 
-                    onClick={() => navigate('/work-orders')} 
+                <button
+                    onClick={() => navigate('/work-orders')}
                     className="p-2 text-slate-400 hover:text-white hover:bg-slate-200 dark:hover:bg-[#282a2d] rounded-none transition-colors"
                     title="Volver a Órdenes"
                 >
@@ -115,7 +174,7 @@ export function WorkOrderReport() {
                             {order.numeroOt}
                         </span>
                         <h1 className="text-xl sm:text-2xl font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">
-                            Reporte Técnico Electromecánico
+                            Reporte Técnico de Visita
                         </h1>
                     </div>
                     <p className="text-xs text-slate-400 mt-0.5 font-mono">
@@ -127,219 +186,235 @@ export function WorkOrderReport() {
             {isCompleted && (
                 <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-none flex items-center gap-3 text-emerald-400">
                     <CheckCircle2 className="w-5 h-5 shrink-0" />
-                    <span className="text-xs font-mono font-bold">Esta orden fue completada con éxito. El ciclo preventivo y SLA del servicio han sido recalculados.</span>
+                    <span className="text-xs font-mono font-bold">
+                        Orden completada. El ciclo SLA, los atributos correlacionados de los equipos y los repuestos reemplazados fueron actualizados.
+                    </span>
                 </div>
             )}
 
             <form onSubmit={handleCompleteReport} className="space-y-5">
-                {/* 1. Medición de Parámetros de Operación */}
-                <div className="bg-white dark:bg-[#1e2022] p-5 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-4">
-                    <div className="flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-[#333639]">
-                        <Gauge className="w-4 h-4 text-amber-500" />
-                        <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                            1. Parámetros Técnicos & Mediciones en Operación
-                        </h2>
+                {/* 1. Equipos de la Sede y sus Campos Dinámicos de Visita */}
+                {equipments.length === 0 ? (
+                    <div className="bg-white dark:bg-[#1e2022] p-6 border border-slate-300 dark:border-[#333639] text-center space-y-2">
+                        <HardHat className="w-8 h-8 text-slate-400 mx-auto" />
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Esta sede no tiene equipos cargados todavía. Podés completar las observaciones y firma para cerrar la orden.
+                        </p>
                     </div>
+                ) : (
+                    equipments.map((eq) => {
+                        const eqId = eq.id!;
+                        const eqValues = equipmentReports[String(eqId)] || {};
+                        const visitFields = eq.visitFields || [];
+                        const hasCorrelatedHorometroField = visitFields.some(f => f.targetAttribute === 'horometroActual');
+                        const showFallbackHorometro = Boolean(eq.hasHorometro) && !hasCorrelatedHorometroField;
+                        const parts = eq.parts || [];
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Horómetro Leído (hs)
-                            </label>
-                            <input
-                                type="number"
-                                step="0.1"
-                                disabled={isCompleted}
-                                value={horometro}
-                                onChange={(e) => setHorometro(parseFloat(e.target.value))}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
+                        return (
+                            <div key={eqId} className="bg-white dark:bg-[#1e2022] p-5 border border-slate-300 dark:border-[#333639] shadow-xs space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-[#333639]">
+                                    <div>
+                                        <div className="flex items-center gap-2">
+                                            <Gauge className="w-4 h-4 text-amber-500" />
+                                            <h2 className="text-sm font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                                                {eq.nombre}
+                                            </h2>
+                                            {eq.profileNombre && (
+                                                <span className="px-2 py-0.5 bg-amber-500/10 text-amber-500 border border-amber-500/30 text-[10px] font-mono font-bold uppercase">
+                                                    {eq.profileNombre}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                                            {[eq.marca, eq.modelo, eq.numeroSerie ? `S/N: ${eq.numeroSerie}` : ''].filter(Boolean).join(' · ') || 'Sin datos de placa'}
+                                            {eq.horometroActual != null && ` · Horómetro actual: ${eq.horometroActual} hs`}
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate(`/equipments/${eqId}`)}
+                                        className="flex items-center gap-1 text-[11px] font-mono text-slate-500 hover:text-amber-500"
+                                    >
+                                        <Settings2 className="w-3.5 h-3.5" />
+                                        <span>Configurar equipo</span>
+                                    </button>
+                                </div>
 
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Tensión Generada (V)
-                            </label>
-                            <input
-                                type="text"
-                                disabled={isCompleted}
-                                value={tension}
-                                onChange={(e) => setTension(e.target.value)}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
+                                {/* Campos asignados al equipo (sin defaults precargados) */}
+                                {visitFields.length === 0 && !showFallbackHorometro ? (
+                                    <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-dashed border-slate-300 dark:border-[#333639] text-xs text-slate-500 dark:text-slate-400">
+                                        Este equipo no tiene campos de visita asignados. Asignale un <strong>Perfil de Equipo</strong> o campos propios desde su ficha técnica para relevar mediciones aquí.
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                                        {showFallbackHorometro && (
+                                            <div>
+                                                <label className="flex items-center justify-between text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
+                                                    <span>Horómetro Leído (hs)</span>
+                                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-500 font-normal">
+                                                        <Link2 className="w-3 h-3" /> Horómetro
+                                                    </span>
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="any"
+                                                    disabled={isCompleted}
+                                                    placeholder="Opcional (hs)"
+                                                    value={eqValues.__horometroActual ?? ''}
+                                                    onChange={(e) => setFieldValue(eqId, '__horometroActual', e.target.value === '' ? '' : parseFloat(e.target.value))}
+                                                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                                                />
+                                            </div>
+                                        )}
 
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Frecuencia (Hz)
-                            </label>
-                            <input
-                                type="text"
-                                disabled={isCompleted}
-                                value={frecuencia}
-                                onChange={(e) => setFrecuencia(e.target.value)}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
+                                        {visitFields.map((field) => (
+                                            <div key={field.key}>
+                                                <label className="flex items-center justify-between gap-1 text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
+                                                    <span className="truncate">
+                                                        {field.label}{field.unit ? ` (${field.unit})` : ''}{field.required ? ' *' : ''}
+                                                    </span>
+                                                    {field.targetAttribute && (
+                                                        <span
+                                                            className="inline-flex items-center gap-0.5 text-[10px] text-amber-500 font-normal shrink-0"
+                                                            title={`Al cerrar la OT actualiza ${field.targetAttribute}`}
+                                                        >
+                                                            <Link2 className="w-3 h-3" />
+                                                            {field.targetAttribute === 'horometroActual' ? 'Horómetro' : field.targetAttribute.replace('spec:', '')}
+                                                        </span>
+                                                    )}
+                                                </label>
+                                                {renderFieldInput(eqId, field, eqValues[field.key])}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
 
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Presión Aceite (bar)
-                            </label>
-                            <input
-                                type="text"
-                                disabled={isCompleted}
-                                value={presionAceite}
-                                onChange={(e) => setPresionAceite(e.target.value)}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Temperatura Motor (°C)
-                            </label>
-                            <input
-                                type="text"
-                                disabled={isCompleted}
-                                value={tempMotor}
-                                onChange={(e) => setTempMotor(e.target.value)}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
-
-                        <div>
-                            <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Nivel Combustible (%)
-                            </label>
-                            <input
-                                type="text"
-                                disabled={isCompleted}
-                                value={nivelCombustible}
-                                onChange={(e) => setNivelCombustible(e.target.value)}
-                                className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                {/* 2. Checklist de Reemplazo de Partes Críticas */}
-                {service && service.equipments && service.equipments.length > 0 && (
-                    <div className="bg-white dark:bg-[#1e2022] p-5 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-3">
-                        <div className="flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-[#333639]">
-                            <Wrench className="w-4 h-4 text-amber-500" />
-                            <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                                2. Sustitución de Consumibles y Partes en esta Visita
-                            </h2>
-                        </div>
-
-                        <div className="space-y-2">
-                            {service.equipments.flatMap(eq => (eq.parts || []).map(part => (
-                                <label 
-                                    key={part.id} 
-                                    className="flex items-center justify-between p-3 bg-slate-50 dark:bg-[#141517] rounded-none border border-slate-200 dark:border-[#333639] cursor-pointer hover:border-amber-500 transition-colors"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <input
-                                            type="checkbox"
-                                            disabled={isCompleted}
-                                            checked={!!repuestosReemplazados[String(part.id)]}
-                                            onChange={(e) => setRepuestosReemplazados({
-                                                ...repuestosReemplazados,
-                                                [String(part.id)]: e.target.checked
+                                {/* Consumibles / Repuestos de este equipo */}
+                                {parts.length > 0 && (
+                                    <div className="pt-3 border-t border-slate-200 dark:border-[#333639] space-y-2">
+                                        <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400">
+                                            <Wrench className="w-3.5 h-3.5 text-amber-500" />
+                                            <span>Repuestos / Consumibles reemplazados en esta visita</span>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            {parts.map((part) => {
+                                                const partKey = String(part.id);
+                                                const checked = Boolean(repuestosReemplazados[partKey]);
+                                                return (
+                                                    <label
+                                                        key={part.id}
+                                                        className={`flex items-start gap-2.5 p-2.5 border cursor-pointer transition-colors ${
+                                                            checked
+                                                                ? 'bg-amber-500/10 border-amber-500'
+                                                                : 'bg-slate-50 dark:bg-[#141517] border-slate-200 dark:border-[#333639]'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            disabled={isCompleted}
+                                                            checked={checked}
+                                                            onChange={(e) => setRepuestosReemplazados(prev => ({
+                                                                ...prev,
+                                                                [partKey]: e.target.checked
+                                                            }))}
+                                                            className="mt-0.5"
+                                                        />
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                                                {part.nombreParte}
+                                                                {part.codigoRepuesto && <span className="font-mono text-[10px] text-slate-400 ml-1">({part.codigoRepuesto})</span>}
+                                                            </div>
+                                                            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap gap-2 mt-0.5">
+                                                                {part.vidaUtilHoras && part.porcentajeVidaHoras != null && (
+                                                                    <span className={part.porcentajeVidaHoras >= 90 ? 'text-rose-500 font-bold' : part.porcentajeVidaHoras >= 80 ? 'text-amber-500 font-bold' : ''}>
+                                                                        Horas: {Math.round(part.horasUsadas || 0)}/{part.vidaUtilHoras} hs ({part.porcentajeVidaHoras}%)
+                                                                    </span>
+                                                                )}
+                                                                {part.fechaVencimientoEstimada && (
+                                                                    <span>Vence: {part.fechaVencimientoEstimada}</span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </label>
+                                                );
                                             })}
-                                            className="w-4 h-4 rounded-none text-amber-600 focus:ring-amber-500"
-                                        />
-                                        <div>
-                                            <span className="font-bold text-xs text-slate-900 dark:text-slate-100 block">
-                                                {part.nombreParte}
-                                            </span>
-                                            <span className="text-[10px] text-slate-400 font-mono">
-                                                {eq.nombre} — Código: {part.codigoRepuesto || 'N/A'}
-                                            </span>
                                         </div>
                                     </div>
-                                    <span className="text-[10px] font-mono font-bold text-amber-500 uppercase">
-                                        {repuestosReemplazados[String(part.id)] ? 'Reemplazado Hoy' : 'Sin cambio'}
-                                    </span>
-                                </label>
-                            )))}
-                        </div>
-                    </div>
+                                )}
+                            </div>
+                        );
+                    })
                 )}
 
-                {/* 3. Firma y Cierre */}
-                <div className="bg-white dark:bg-[#1e2022] p-5 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-3">
+                {/* 2. Observaciones y Firma de Conformidad */}
+                <div className="bg-white dark:bg-[#1e2022] p-5 border border-slate-300 dark:border-[#333639] shadow-xs space-y-4">
                     <div className="flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-[#333639]">
                         <FileText className="w-4 h-4 text-amber-500" />
                         <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                            3. Conformidad del Cliente & Observaciones Finales
+                            Cierre y Conformidad del Cliente
                         </h2>
+                    </div>
+
+                    <div>
+                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
+                            Observaciones Técnicas / Tareas Realizadas
+                        </label>
+                        <textarea
+                            rows={3}
+                            disabled={isCompleted}
+                            value={observaciones}
+                            onChange={(e) => setObservaciones(e.target.value)}
+                            placeholder="Detalle de trabajos realizados, anomalías detectadas o recomendaciones..."
+                            className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                        />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                Nombre y Apellido del Responsable Receptor *
+                                Nombre y Apellido (Recepción Cliente)
                             </label>
                             <input
                                 type="text"
-                                required
                                 disabled={isCompleted}
-                                placeholder="Ej: Roberto Pérez"
                                 value={firmaNombre}
                                 onChange={(e) => setFirmaNombre(e.target.value)}
-                                className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                                placeholder="Persona que recibe el servicio"
+                                className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
                             />
                         </div>
-
                         <div>
                             <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                DNI / Documento del Responsable *
+                                DNI / Legajo
                             </label>
                             <input
                                 type="text"
-                                required
                                 disabled={isCompleted}
-                                placeholder="Ej: 32.456.789"
                                 value={firmaDni}
                                 onChange={(e) => setFirmaDni(e.target.value)}
-                                className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
+                                placeholder="Opcional"
+                                className="w-full text-xs font-mono p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
                             />
                         </div>
-                    </div>
-
-                    <div>
-                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                            Observaciones Técnicas de Cierre
-                        </label>
-                        <textarea
-                            rows={3}
-                            disabled={isCompleted}
-                            placeholder="Se ejecutó prueba de carga en vacío por 20 minutos sin anomalías térmicas..."
-                            value={observaciones}
-                            onChange={(e) => setObservaciones(e.target.value)}
-                            className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 font-sans"
-                        />
                     </div>
                 </div>
 
                 {!isCompleted && (
-                    <div className="flex items-center justify-end gap-2 pt-2">
+                    <div className="flex justify-end gap-3">
                         <button
                             type="button"
                             onClick={() => navigate('/work-orders')}
-                            className="px-3.5 py-1.5 text-xs font-bold text-slate-400 hover:text-white rounded-none transition-colors"
+                            className="px-4 py-2.5 text-xs font-bold uppercase text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
                         >
                             Cancelar
                         </button>
                         <button
                             type="submit"
                             disabled={saving}
-                            className="flex items-center gap-2 px-4 py-2 text-xs font-heading font-bold text-white bg-amber-600 hover:bg-amber-500 rounded-none uppercase tracking-wider transition-colors shadow-xs"
+                            className="flex items-center gap-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-heading font-black text-xs uppercase tracking-wider shadow-sm disabled:opacity-50"
                         >
-                            <Check className="w-4 h-4" />
-                            <span>{saving ? 'Cerrando y Actualizando SLA...' : 'Firmar y Finalizar Servicio'}</span>
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>{saving ? 'Cerrando OT...' : 'Completar y Cerrar Orden de Trabajo'}</span>
                         </button>
                     </div>
                 )}

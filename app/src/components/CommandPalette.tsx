@@ -1,22 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Building2, Wrench, HardHat, FileText, ArrowRight, X } from 'lucide-react';
+import { Search, Building2, Wrench, HardHat, FileText, ArrowRight, X, Calendar, Layers, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 interface CommandPaletteProps {
     isOpen: boolean;
     onClose: () => void;
+    onToggle: () => void;
 }
 
-export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
+export function CommandPalette({ isOpen, onClose, onToggle }: CommandPaletteProps) {
     const [query, setQuery] = useState('');
     const navigate = useNavigate();
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
                 e.preventDefault();
-                if (isOpen) onClose();
-                else onClose();
+                onToggle();
             }
             if (e.key === 'Escape' && isOpen) {
                 onClose();
@@ -24,17 +24,20 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen, onClose, onToggle]);
 
     if (!isOpen) return null;
 
     const quickActions = [
         { label: 'Ir al Centro de Control SLA', icon: HardHat, path: '/' },
+        { label: 'Planificador Semanal', icon: Calendar, path: '/planner' },
+        { label: 'Órdenes de Trabajo (Kanban)', icon: FileText, path: '/work-orders' },
         { label: 'Gestionar Clientes (Visión 360°)', icon: Building2, path: '/clients' },
         { label: 'Sedes & Contratos de Servicios', icon: Wrench, path: '/services' },
-        { label: 'Órdenes de Trabajo (Kanban)', icon: FileText, path: '/work-orders' },
-        { label: 'Parque de Equipos & JSONB', icon: Wrench, path: '/equipments' },
+        { label: 'Parque de Equipos', icon: HardHat, path: '/equipments' },
+        { label: 'Perfiles de Equipo (Asset Profiles)', icon: Layers, path: '/equipment-profiles' },
         { label: 'Técnicos & Usuarios del Sistema', icon: HardHat, path: '/users' },
+        { label: 'Ajustes del Sistema', icon: Settings, path: '/settings' },
     ];
 
     const filtered = quickActions.filter(a => a.label.toLowerCase().includes(query.toLowerCase()));
@@ -46,16 +49,28 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-20 px-4 animate-fade-in">
-            <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none shadow-2xl w-full max-w-xl overflow-hidden">
+        <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-20 px-4 animate-fade-in"
+            onClick={onClose}
+        >
+            <div
+                className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none shadow-2xl w-full max-w-xl overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+            >
                 <div className="flex items-center px-4 border-b border-slate-200 dark:border-[#333639]">
                     <Search className="w-4 h-4 text-slate-400" />
                     <input
                         type="text"
                         autoFocus
-                        placeholder="Buscar comando, cliente, equipo... (ESC para salir)"
+                        placeholder="Buscar comando, pantalla, módulo... (ESC para salir)"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter' && filtered.length > 0) {
+                                e.preventDefault();
+                                handleSelect(filtered[0].path);
+                            }
+                        }}
                         className="w-full px-3 py-3.5 bg-transparent outline-none text-slate-800 dark:text-slate-100 text-xs placeholder:text-slate-400 font-sans"
                     />
                     <button onClick={onClose} className="p-1 text-slate-400 hover:text-white transition-colors">
@@ -86,7 +101,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                 </div>
 
                 <div className="px-4 py-2 bg-slate-50 dark:bg-[#141517] border-t border-slate-200 dark:border-[#333639] text-[10px] text-slate-400 flex items-center justify-between font-mono">
-                    <span>Navegación por teclado</span>
+                    <span>Navegación por teclado (Enter abre el primero)</span>
                     <span className="bg-slate-200 dark:bg-[#282a2d] px-1.5 py-0.5 rounded-none text-[9px] text-slate-400">Ctrl + K</span>
                 </div>
             </div>

@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
-import type { EquipmentDto, EquipmentPartDto } from '../api/crm';
+import type { EquipmentDto, EquipmentPartDto, EquipmentProfileDto, VisitFieldSchema } from '../api/crm';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-    ArrowLeft, Plus, HardHat, Wrench, AlertTriangle, Check, Trash2, Calendar, X, Edit3, AlertCircle
+import {
+    ArrowLeft, Plus, AlertTriangle, Trash2, X, Edit3, AlertCircle, Link2
 } from 'lucide-react';
 import { EquipmentSpecsBuilder } from '../components/EquipmentSpecsBuilder';
+import { VisitFieldsBuilder } from '../components/VisitFieldsBuilder';
 
 export function EquipmentDetail() {
     const { id } = useParams<{ id: string }>();
     const [equipment, setEquipment] = useState<EquipmentDto | null>(null);
+    const [profiles, setProfiles] = useState<EquipmentProfileDto[]>([]);
     const [loading, setLoading] = useState(true);
     const [showPartModal, setShowPartModal] = useState(false);
     const [showEditModal, setShowEditModal] = useState(false);
@@ -18,12 +20,14 @@ export function EquipmentDetail() {
 
     const [editForm, setEditForm] = useState<Partial<EquipmentDto>>({});
     const [specsData, setSpecsData] = useState<Record<string, any>>({});
+    const [visitOverrides, setVisitOverrides] = useState<VisitFieldSchema[]>([]);
 
     const [partForm, setPartForm] = useState<Partial<EquipmentPartDto>>({
         nombreParte: '',
         codigoRepuesto: '',
         vidaUtilMeses: 12,
-        vidaUtilHoras: 250,
+        vidaUtilHoras: undefined,
+        horometroUltimoCambio: undefined,
         alertaTempranaDias: 15,
     });
     const navigate = useNavigate();
@@ -35,10 +39,15 @@ export function EquipmentDetail() {
     const loadData = async (eqId: number) => {
         try {
             setLoading(true);
-            const res = await crmApi.getEquipmentById(eqId);
+            const [res, profRes] = await Promise.all([
+                crmApi.getEquipmentById(eqId),
+                crmApi.getEquipmentProfiles().catch(() => ({ data: [] as EquipmentProfileDto[] }))
+            ]);
             setEquipment(res.data);
+            setProfiles(profRes.data);
             setEditForm(res.data);
             setSpecsData(res.data.specs || {});
+            setVisitOverrides(res.data.visitFieldsOverride || []);
         } catch (e) {
             console.error('Error loading equipment:', e);
         } finally {
@@ -55,7 +64,11 @@ export function EquipmentDetail() {
             setSaving(true);
             await crmApi.updateEquipment(equipment.id, {
                 ...editForm,
-                specs: specsData
+                profileId: editForm.profileId ?? null,
+                horometroActual: editForm.horometroActual === undefined ? null : editForm.horometroActual,
+                intervaloHorasRegular: null,
+                specs: specsData,
+                visitFieldsOverride: visitOverrides.filter(f => f.label.trim() !== '')
             } as EquipmentDto);
             setShowEditModal(false);
             loadData(equipment.id);
@@ -74,7 +87,14 @@ export function EquipmentDetail() {
         try {
             await crmApi.addPart(equipment.id!, partForm as EquipmentPartDto);
             setShowPartModal(false);
-            setPartForm({ nombreParte: '', codigoRepuesto: '', vidaUtilMeses: 12, vidaUtilHoras: 250, alertaTempranaDias: 15 });
+            setPartForm({
+                nombreParte: '',
+                codigoRepuesto: '',
+                vidaUtilMeses: 12,
+                vidaUtilHoras: undefined,
+                horometroUltimoCambio: equipment.horometroActual ?? undefined,
+                alertaTempranaDias: 15
+            });
             loadData(equipment.id!);
         } catch (e) {
             console.error('Error adding part:', e);
@@ -99,19 +119,24 @@ export function EquipmentDetail() {
             {/* Header / Navegación */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-300 dark:border-[#333639]">
                 <div className="flex items-center gap-3">
-                    <button 
-                        onClick={() => navigate(`/services/${equipment.serviceId}`)} 
+                    <button
+                        onClick={() => navigate(`/services/${equipment.serviceId}`)}
                         className="p-2 text-slate-400 hover:text-white hover:bg-slate-200 dark:hover:bg-[#282a2d] rounded-none transition-colors"
                         title="Volver a Sede"
                     >
                         <ArrowLeft className="w-5 h-5" />
                     </button>
                     <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                             <span className="w-2.5 h-6 bg-amber-500 inline-block"></span>
                             <h1 className="text-xl sm:text-2xl font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">
                                 {equipment.nombre}
                             </h1>
+                            {equipment.profileNombre && (
+                                <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
+                                    Perfil: {equipment.profileNombre}
+                                </span>
+                            )}
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5 pl-4.5 font-mono">
                             {equipment.marca} {equipment.modelo} — Instalado en: {equipment.serviceNombre} ({equipment.clientRazonSocial})
@@ -123,6 +148,7 @@ export function EquipmentDetail() {
                     onClick={() => {
                         setEditForm(equipment);
                         setSpecsData(equipment.specs || {});
+                        setVisitOverrides(equipment.visitFieldsOverride || []);
                         setShowEditModal(true);
                     }}
                     className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-none font-heading font-bold text-xs uppercase tracking-wider transition-colors shadow-xs self-start sm:self-auto"
@@ -137,26 +163,28 @@ export function EquipmentDetail() {
                 <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs">
                     <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block tracking-wider">Horómetro Actual</span>
                     <span className="text-2xl font-heading font-black text-slate-800 dark:text-slate-100 mt-1 block">
-                        {equipment.horometroActual || 0} <span className="text-xs font-mono font-normal text-slate-400">hs</span>
+                        {equipment.horometroActual != null ? (
+                            <>{equipment.horometroActual} <span className="text-xs font-mono font-normal text-slate-400">hs</span></>
+                        ) : (
+                            <span className="text-sm font-mono font-normal text-slate-400">No utiliza / Sin carga</span>
+                        )}
                     </span>
                 </div>
                 <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs">
                     <span className="text-[10px] font-mono font-bold uppercase text-amber-500 block tracking-wider">Preventivo Regular</span>
                     <span className="text-sm font-heading font-bold text-slate-800 dark:text-slate-100 mt-1 block font-mono">
                         {equipment.periodicidadRegular || 'MENSUAL'}
-                        {equipment.intervaloHorasRegular ? ` (${equipment.intervaloHorasRegular} hs)` : ''}
                     </span>
                     <span className="text-[10px] text-slate-400 font-mono mt-1 block">
-                        Próx: {equipment.fechaProximaVisitaRegular 
+                        Próx: {equipment.fechaProximaVisitaRegular
                             ? new Date(equipment.fechaProximaVisitaRegular + 'T00:00:00').toLocaleDateString('es-AR')
-                            : 'Sin programar'}
+                            : 'Según calendario sede'}
                     </span>
                 </div>
                 <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs">
                     <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block tracking-wider">Service Mayor (Overhaul)</span>
                     <span className="text-sm font-heading font-bold text-slate-800 dark:text-slate-100 mt-1 block font-mono">
                         {equipment.periodicidadServiceMayor || 'ANUAL'}
-                        {equipment.intervaloHorasService ? ` (${equipment.intervaloHorasService} hs)` : ''}
                     </span>
                     <span className="text-[10px] text-slate-400 font-mono mt-1 block">
                         {equipment.fechaProximoServiceMayor || 'No agendado'}
@@ -173,23 +201,50 @@ export function EquipmentDetail() {
                 </div>
             </div>
 
-            {/* Specs JSON Viewer */}
-            <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-3">
-                <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">
-                    Ficha Técnica Dinámica (JSONB)
-                </h2>
-                {equipment.specs && Object.keys(equipment.specs).length > 0 ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        {Object.entries(equipment.specs).map(([k, v]) => (
-                            <div key={k} className="p-2.5 bg-slate-50 dark:bg-[#141517] rounded-none border border-slate-200 dark:border-[#333639]">
-                                <span className="text-[10px] font-mono uppercase font-bold text-slate-400 block tracking-wider">{k.replace('_', ' ')}</span>
-                                <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-100 mt-0.5 block">{String(v)}</span>
-                            </div>
-                        ))}
-                    </div>
-                ) : (
-                    <p className="text-xs text-slate-400">Sin especificaciones técnicas adicionales registradas.</p>
-                )}
+            {/* Specs JSON Viewer + Visit Fields Summary */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-3">
+                    <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+                        Atributos Fijos (Opcionales)
+                    </h2>
+                    {equipment.specs && Object.keys(equipment.specs).length > 0 ? (
+                        <div className="grid grid-cols-2 gap-2.5">
+                            {Object.entries(equipment.specs).map(([k, v]) => (
+                                <div key={k} className="p-2.5 bg-slate-50 dark:bg-[#141517] rounded-none border border-slate-200 dark:border-[#333639]">
+                                    <span className="text-[10px] font-mono uppercase font-bold text-slate-400 block tracking-wider">{k.replace('_', ' ')}</span>
+                                    <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-100 mt-0.5 block">{String(v)}</span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-xs text-slate-400">Sin atributos fijos cargados.</p>
+                    )}
+                </div>
+
+                <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs space-y-3">
+                    <h2 className="text-xs font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+                        Campos de Visita Asignados ({equipment.effectiveVisitFields?.length || 0})
+                    </h2>
+                    {equipment.effectiveVisitFields && equipment.effectiveVisitFields.length > 0 ? (
+                        <div className="space-y-1.5">
+                            {equipment.effectiveVisitFields.map((f, idx) => (
+                                <div key={idx} className="p-2 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] flex items-center justify-between gap-2 text-xs font-mono">
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                        {f.label}{f.unit ? ` (${f.unit})` : ''} <span className="text-[10px] text-slate-400">[{f.type}]</span>
+                                    </span>
+                                    {f.targetAttribute && (
+                                        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">
+                                            <Link2 className="w-3 h-3" />
+                                            {f.targetAttribute === 'horometroActual' ? 'Horómetro Actual' : f.targetAttribute.replace(/^spec:/, '')}
+                                        </span>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-xs text-slate-400">Sin campos de visita configurados (asigná un Perfil o agregá campos desde Editar).</p>
+                    )}
+                </div>
             </div>
 
             {/* Parts & Consumables Table */}
@@ -197,12 +252,22 @@ export function EquipmentDetail() {
                 <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#333639]">
                     <div>
                         <h2 className="text-sm font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                            Piezas, Consumibles & Vencimientos ({equipment.parts ? equipment.parts.length : 0})
+                            Piezas, Consumibles & Alertas por Horas/Calendario ({equipment.parts ? equipment.parts.length : 0})
                         </h2>
-                        <p className="text-xs text-slate-400">Control de filtros de aceite, combustible, correas y baterías.</p>
+                        <p className="text-xs text-slate-400">Alertas automáticas al superar 80% (naranja) y 90% (crítico) de vida útil por horas o al vencer por calendario.</p>
                     </div>
                     <button
-                        onClick={() => setShowPartModal(true)}
+                        onClick={() => {
+                            setPartForm({
+                                nombreParte: '',
+                                codigoRepuesto: '',
+                                vidaUtilMeses: 12,
+                                vidaUtilHoras: undefined,
+                                horometroUltimoCambio: equipment.horometroActual ?? undefined,
+                                alertaTempranaDias: 15
+                            });
+                            setShowPartModal(true);
+                        }}
                         className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-none font-heading font-bold text-xs uppercase tracking-wider transition-colors shadow-xs"
                     >
                         <Plus className="w-3.5 h-3.5" />
@@ -219,48 +284,71 @@ export function EquipmentDetail() {
                                 <tr>
                                     <th className="px-5 py-3">Repuesto / Parte</th>
                                     <th className="px-5 py-3">Último Cambio</th>
-                                    <th className="px-5 py-3">Vida Útil Programada</th>
-                                    <th className="px-5 py-3">Vencimiento Estimado</th>
+                                    <th className="px-5 py-3">Vida Útil</th>
+                                    <th className="px-5 py-3">Desgaste Horas / Calendario</th>
                                     <th className="px-5 py-3 text-right">Acción</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 dark:divide-[#333639]">
-                                {equipment.parts.map((part) => (
-                                    <tr key={part.id} className="hover:bg-slate-100 dark:hover:bg-[#282a2d] transition-colors">
-                                        <td className="px-5 py-3">
-                                            <div className="font-bold text-slate-800 dark:text-slate-100">{part.nombreParte}</div>
-                                            <div className="text-[11px] text-slate-400 font-mono">{part.codigoRepuesto || 'Sin código'}</div>
-                                        </td>
-                                        <td className="px-5 py-3 text-xs font-mono font-semibold text-slate-600 dark:text-slate-300">
-                                            {part.fechaUltimoCambio || 'No registrada'}
-                                        </td>
-                                        <td className="px-5 py-3 text-xs font-mono text-slate-500">
-                                            {part.vidaUtilMeses ? `${part.vidaUtilMeses} meses` : ''} 
-                                            {part.vidaUtilHoras ? ` / ${part.vidaUtilHoras} hs` : ''}
-                                        </td>
-                                        <td className="px-5 py-3">
-                                            {part.vencido ? (
-                                                <span className="px-2 py-0.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 font-mono font-bold rounded-none text-[10px] flex items-center gap-1 w-max">
-                                                    <AlertTriangle className="w-3 h-3 text-rose-400" />
-                                                    <span>{part.fechaVencimientoEstimada} (Vencido)</span>
-                                                </span>
-                                            ) : (
-                                                <span className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300">
-                                                    {part.fechaVencimientoEstimada || 'N/A'}
-                                                </span>
-                                            )}
-                                        </td>
-                                        <td className="px-5 py-3 text-right">
-                                            <button 
-                                                onClick={() => handleDeletePart(part.id!)}
-                                                className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors"
-                                                title="Eliminar Parte"
-                                            >
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))}
+                                {equipment.parts.map((part) => {
+                                    const pct = part.porcentajeVidaHoras;
+                                    const barColor = pct != null && pct >= 90 ? 'bg-rose-500' : pct != null && pct >= 80 ? 'bg-orange-500' : 'bg-emerald-500';
+                                    return (
+                                        <tr key={part.id} className="hover:bg-slate-100 dark:hover:bg-[#282a2d] transition-colors">
+                                            <td className="px-5 py-3">
+                                                <div className="font-bold text-slate-800 dark:text-slate-100">{part.nombreParte}</div>
+                                                <div className="text-[11px] text-slate-400 font-mono">{part.codigoRepuesto || 'Sin código'}</div>
+                                            </td>
+                                            <td className="px-5 py-3 text-xs font-mono font-semibold text-slate-600 dark:text-slate-300">
+                                                <div>{part.fechaUltimoCambio || 'No registrada'}</div>
+                                                {part.horometroUltimoCambio != null && (
+                                                    <div className="text-[10px] text-slate-400">a las {part.horometroUltimoCambio} hs</div>
+                                                )}
+                                            </td>
+                                            <td className="px-5 py-3 text-xs font-mono text-slate-500">
+                                                {part.vidaUtilMeses ? `${part.vidaUtilMeses} meses` : ''}
+                                                {part.vidaUtilMeses && part.vidaUtilHoras ? ' / ' : ''}
+                                                {part.vidaUtilHoras ? `${part.vidaUtilHoras} hs` : ''}
+                                            </td>
+                                            <td className="px-5 py-3 space-y-1.5">
+                                                {pct != null && (
+                                                    <div className="max-w-[180px] space-y-0.5">
+                                                        <div className="flex justify-between text-[10px] font-mono font-bold">
+                                                            <span className={pct >= 90 ? 'text-rose-500' : pct >= 80 ? 'text-orange-500' : 'text-emerald-500'}>
+                                                                {pct}% horas
+                                                            </span>
+                                                            <span className="text-slate-400">
+                                                                {part.horasRestantes != null ? (part.horasRestantes <= 0 ? 'Vencido' : `${part.horasRestantes} hs rest.`) : ''}
+                                                            </span>
+                                                        </div>
+                                                        <div className="h-1.5 w-full bg-slate-200 dark:bg-[#282a2d]">
+                                                            <div className={`h-full ${barColor}`} style={{ width: `${Math.min(100, pct)}%` }} />
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                {part.vencido ? (
+                                                    <span className="px-2 py-0.5 bg-rose-500/20 text-rose-400 border border-rose-500/30 font-mono font-bold rounded-none text-[10px] flex items-center gap-1 w-max">
+                                                        <AlertTriangle className="w-3 h-3 text-rose-400" />
+                                                        <span>{part.fechaVencimientoEstimada || 'Por horas'} (Vencido)</span>
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300">
+                                                        {part.fechaVencimientoEstimada || 'Sin vencimiento calendario'}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="px-5 py-3 text-right">
+                                                <button
+                                                    onClick={() => handleDeletePart(part.id!)}
+                                                    className="p-1.5 text-slate-400 hover:text-rose-500 transition-colors"
+                                                    title="Eliminar Parte"
+                                                >
+                                                    <Trash2 className="w-4 h-4" />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                     )}
@@ -286,7 +374,7 @@ export function EquipmentDetail() {
                                     type="text"
                                     required
                                     placeholder="Ej: Filtro de Aceite LF9009 / Batería 12V 110Ah"
-                                    value={partForm.nombreParte}
+                                    value={partForm.nombreParte || ''}
                                     onChange={(e) => setPartForm({ ...partForm, nombreParte: e.target.value })}
                                     className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500"
                                 />
@@ -297,7 +385,7 @@ export function EquipmentDetail() {
                                 <input
                                     type="text"
                                     placeholder="OEM / Fabricante"
-                                    value={partForm.codigoRepuesto}
+                                    value={partForm.codigoRepuesto || ''}
                                     onChange={(e) => setPartForm({ ...partForm, codigoRepuesto: e.target.value })}
                                     className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                 />
@@ -309,8 +397,8 @@ export function EquipmentDetail() {
                                     <input
                                         type="number"
                                         min={1}
-                                        value={partForm.vidaUtilMeses}
-                                        onChange={(e) => setPartForm({ ...partForm, vidaUtilMeses: parseInt(e.target.value) })}
+                                        value={partForm.vidaUtilMeses ?? ''}
+                                        onChange={(e) => setPartForm({ ...partForm, vidaUtilMeses: e.target.value ? parseInt(e.target.value) : undefined })}
                                         className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                     />
                                 </div>
@@ -319,11 +407,24 @@ export function EquipmentDetail() {
                                     <input
                                         type="number"
                                         min={1}
-                                        value={partForm.vidaUtilHoras}
-                                        onChange={(e) => setPartForm({ ...partForm, vidaUtilHoras: parseFloat(e.target.value) })}
+                                        placeholder="Ej: 250"
+                                        value={partForm.vidaUtilHoras ?? ''}
+                                        onChange={(e) => setPartForm({ ...partForm, vidaUtilHoras: e.target.value ? parseFloat(e.target.value) : undefined })}
                                         className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                     />
                                 </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Horómetro al Último Cambio (Opcional)</label>
+                                <input
+                                    type="number"
+                                    step="0.1"
+                                    placeholder="Usa horómetro actual si se deja vacío"
+                                    value={partForm.horometroUltimoCambio ?? ''}
+                                    onChange={(e) => setPartForm({ ...partForm, horometroUltimoCambio: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                                    className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
+                                />
                             </div>
 
                             <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-[#333639]">
@@ -345,10 +446,11 @@ export function EquipmentDetail() {
                     </div>
                 </div>
             )}
+
             {/* Modal Editar Ficha Técnica y Parámetros */}
             {showEditModal && (
                 <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-                    <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none max-w-xl w-full p-5 shadow-2xl">
+                    <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none max-w-3xl w-full p-5 shadow-2xl">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#333639]">
                             <h3 className="text-sm font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
                                 Editar Ficha Técnica: {equipment.nombre}
@@ -357,16 +459,31 @@ export function EquipmentDetail() {
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
-                        <form onSubmit={handleUpdateEquipment} className="mt-4 space-y-3 max-h-[80vh] overflow-y-auto pr-1">
-                            <div>
-                                <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Nombre / Identificador *</label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={editForm.nombre || ''}
-                                    onChange={(e) => setEditForm({ ...editForm, nombre: e.target.value })}
-                                    className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
-                                />
+                        <form onSubmit={handleUpdateEquipment} className="mt-4 space-y-4 max-h-[80vh] overflow-y-auto pr-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Nombre / Identificador *</label>
+                                    <input
+                                        type="text"
+                                        required
+                                        value={editForm.nombre || ''}
+                                        onChange={(e) => setEditForm({ ...editForm, nombre: e.target.value })}
+                                        className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Perfil de Equipo (Opcional)</label>
+                                    <select
+                                        value={editForm.profileId ?? ''}
+                                        onChange={(e) => setEditForm({ ...editForm, profileId: e.target.value ? parseInt(e.target.value) : null })}
+                                        className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
+                                    >
+                                        <option value="">Sin perfil</option>
+                                        {profiles.map(p => (
+                                            <option key={p.id} value={p.id}>{p.nombre}</option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -399,15 +516,15 @@ export function EquipmentDetail() {
                                 </div>
                             </div>
 
-                            {/* Periodicidades */}
+                            {/* Periodicidades (Calendario) y Horómetro Opcional */}
                             <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-300 dark:border-[#333639] space-y-3 rounded-none">
                                 <span className="text-[10px] font-mono font-bold uppercase text-amber-500 tracking-wider block">
-                                    Periodicidad de Mantenimiento del Equipo
+                                    Periodicidad de Visitas (Calendario) & Horómetro Opcional
                                 </span>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Preventivo Regular (Rutina)
+                                            Preventivo Regular
                                         </label>
                                         <select
                                             value={editForm.periodicidadRegular || 'MENSUAL'}
@@ -421,25 +538,9 @@ export function EquipmentDetail() {
                                             <option value="TRIMESTRAL">Trimestral</option>
                                             <option value="SEMESTRAL">Semestral</option>
                                             <option value="ANUAL">Anual</option>
-                                            <option value="HORAS">Por Horas de Marcha</option>
-                                            <option value="A_DEMANDA">A Demanda</option>
+                                            <option value="NINGUNA">Sin Periodicidad</option>
                                         </select>
                                     </div>
-                                    <div>
-                                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Intervalo Horas (Regular)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            placeholder="250 hs"
-                                            value={editForm.intervaloHorasRegular ?? ''}
-                                            onChange={(e) => setEditForm({ ...editForm, intervaloHorasRegular: parseInt(e.target.value) || undefined })}
-                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
                                             Service Mayor / Overhaul
@@ -451,34 +552,23 @@ export function EquipmentDetail() {
                                         >
                                             <option value="ANUAL">Anual</option>
                                             <option value="BIANUAL">Bianual (2 Años)</option>
-                                            <option value="HORAS">Por Horas (1000 hs)</option>
+                                            <option value="SEMESTRAL">Semestral</option>
                                             <option value="NINGUNA">No Aplica</option>
                                         </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Intervalo Horas (Mayor)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            placeholder="1000 hs"
-                                            value={editForm.intervaloHorasService ?? ''}
-                                            onChange={(e) => setEditForm({ ...editForm, intervaloHorasService: parseInt(e.target.value) || undefined })}
-                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
-                                        />
                                     </div>
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Horómetro Actual (hs)
+                                            Horómetro Actual (Opcional - hs)
                                         </label>
                                         <input
                                             type="number"
                                             step="0.1"
-                                            value={editForm.horometroActual ?? 0}
-                                            onChange={(e) => setEditForm({ ...editForm, horometroActual: parseFloat(e.target.value) || 0 })}
+                                            placeholder="Vacío si no utiliza horómetro"
+                                            value={editForm.horometroActual ?? ''}
+                                            onChange={(e) => setEditForm({ ...editForm, horometroActual: e.target.value === '' ? null : parseFloat(e.target.value) })}
                                             className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                         />
                                     </div>
@@ -497,10 +587,18 @@ export function EquipmentDetail() {
                                 </div>
                             </div>
 
-                            {/* Dynamic Specs Builder Component */}
+                            {/* Atributos Fijos Opcionales */}
                             <EquipmentSpecsBuilder
                                 value={specsData}
                                 onChange={(specs) => setSpecsData(specs)}
+                            />
+
+                            {/* Campos de Visita Override */}
+                            <VisitFieldsBuilder
+                                value={visitOverrides}
+                                onChange={setVisitOverrides}
+                                availableSpecKeys={Object.keys(specsData)}
+                                title="Campos de Visita Adicionales / Override del Equipo (Opcional)"
                             />
 
                             {errorMsg && (

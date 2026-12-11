@@ -1,16 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
-import type { ServiceDto, EquipmentDto } from '../api/crm';
+import type { ServiceDto, EquipmentDto, EquipmentProfileDto, VisitFieldSchema } from '../api/crm';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-    ArrowLeft, Plus, HardHat, Calendar, Clock, Wrench, FileText, Check, AlertTriangle, X, AlertCircle, RefreshCw, Edit3
+import {
+    ArrowLeft, Plus, HardHat, X, AlertCircle, Edit3
 } from 'lucide-react';
 import { EquipmentSpecsBuilder } from '../components/EquipmentSpecsBuilder';
+import { VisitFieldsBuilder } from '../components/VisitFieldsBuilder';
 
 export function ServiceDetail() {
     const { id } = useParams<{ id: string }>();
     const [service, setService] = useState<ServiceDto | null>(null);
     const [equipments, setEquipments] = useState<EquipmentDto[]>([]);
+    const [profiles, setProfiles] = useState<EquipmentProfileDto[]>([]);
     const [loading, setLoading] = useState(true);
     const [showNewEqModal, setShowNewEqModal] = useState(false);
     const [showEditServiceModal, setShowEditServiceModal] = useState(false);
@@ -27,14 +29,14 @@ export function ServiceDetail() {
         modelo: '',
         numeroSerie: '',
         ubicacion: '',
+        profileId: null,
         periodicidadRegular: 'MENSUAL',
-        intervaloHorasRegular: 250,
         periodicidadServiceMayor: 'ANUAL',
-        intervaloHorasService: 1000,
-        horometroActual: 0,
+        horometroActual: null,
         specs: {}
     });
     const [specsData, setSpecsData] = useState<Record<string, any>>({});
+    const [visitOverrides, setVisitOverrides] = useState<VisitFieldSchema[]>([]);
     const navigate = useNavigate();
 
     useEffect(() => {
@@ -46,12 +48,14 @@ export function ServiceDetail() {
     const loadData = async (serviceId: number) => {
         try {
             setLoading(true);
-            const [servRes, eqRes] = await Promise.all([
+            const [servRes, eqRes, profRes] = await Promise.all([
                 crmApi.getServiceById(serviceId),
-                crmApi.getEquipmentsByService(serviceId)
+                crmApi.getEquipmentsByService(serviceId),
+                crmApi.getEquipmentProfiles().catch(() => ({ data: [] as EquipmentProfileDto[] }))
             ]);
             setService(servRes.data);
             setEquipments(eqRes.data);
+            setProfiles(profRes.data);
         } catch (e) {
             console.error('Error loading service details:', e);
         } finally {
@@ -103,7 +107,11 @@ export function ServiceDetail() {
             await crmApi.createEquipment({
                 ...eqForm,
                 serviceId: service.id!,
-                specs: specsData
+                profileId: eqForm.profileId ?? null,
+                horometroActual: eqForm.horometroActual === undefined ? null : eqForm.horometroActual,
+                intervaloHorasRegular: null,
+                specs: specsData,
+                visitFieldsOverride: visitOverrides.filter(f => f.label.trim() !== '')
             } as EquipmentDto);
             setShowNewEqModal(false);
             setEqForm({
@@ -112,13 +120,13 @@ export function ServiceDetail() {
                 modelo: '',
                 numeroSerie: '',
                 ubicacion: '',
+                profileId: null,
                 periodicidadRegular: 'MENSUAL',
-                intervaloHorasRegular: 250,
                 periodicidadServiceMayor: 'ANUAL',
-                intervaloHorasService: 1000,
-                horometroActual: 0
+                horometroActual: null
             });
             setSpecsData({});
+            setVisitOverrides([]);
             loadData(service.id!);
         } catch (e: any) {
             console.error('Error creating equipment:', e);
@@ -136,8 +144,8 @@ export function ServiceDetail() {
             {/* Header / Navegación */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-300 dark:border-[#333639]">
                 <div className="flex items-center gap-3">
-                    <button 
-                        onClick={() => navigate('/services')} 
+                    <button
+                        onClick={() => navigate('/services')}
                         className="p-2 text-slate-400 hover:text-white hover:bg-slate-200 dark:hover:bg-[#282a2d] rounded-none transition-colors"
                         title="Volver a Sedes"
                     >
@@ -195,13 +203,13 @@ export function ServiceDetail() {
                 <div className="bg-white dark:bg-[#1e2022] p-4 rounded-none border border-slate-300 dark:border-[#333639] shadow-xs">
                     <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block tracking-wider">Estado SLA Preventivo</span>
                     <span className="text-lg font-heading font-bold text-slate-800 dark:text-slate-100 mt-1 block font-mono">
-                        {service.frecuenciaVisita === 'A_DEMANDA' 
-                            ? 'A Demanda' 
-                            : service.fechaProximaVisitaLimite 
+                        {service.frecuenciaVisita === 'A_DEMANDA'
+                            ? 'A Demanda'
+                            : service.fechaProximaVisitaLimite
                                 ? new Date(service.fechaProximaVisitaLimite + 'T00:00:00').toLocaleDateString('es-AR')
                                 : 'Sin programar'}
                     </span>
-                    <span className="text-[10px] text-amber-500 font-mono mt-0.5 block font-bold">Fecha límite sugerida</span>
+                    <span className="text-[10px] text-amber-500 font-mono mt-0.5 block font-bold">Fecha límite (día hábil)</span>
                 </div>
             </div>
 
@@ -234,12 +242,12 @@ export function ServiceDetail() {
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                         {equipments.map((eq) => (
-                            <div 
+                            <div
                                 key={eq.id}
                                 onClick={() => navigate(`/equipments/${eq.id}`)}
                                 className="bg-white dark:bg-[#1e2022] p-4 border border-slate-300 dark:border-[#333639] hover:border-amber-500 dark:hover:border-amber-500 cursor-pointer transition-colors shadow-xs space-y-3"
                             >
-                                <div className="flex items-start justify-between">
+                                <div className="flex items-start justify-between gap-2">
                                     <div>
                                         <h3 className="text-sm font-heading font-bold text-slate-800 dark:text-slate-100 uppercase">
                                             {eq.nombre}
@@ -248,8 +256,8 @@ export function ServiceDetail() {
                                             {eq.marca} {eq.modelo} — S/N: {eq.numeroSerie || 'N/A'}
                                         </p>
                                     </div>
-                                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-slate-100 dark:bg-[#141517] border border-slate-300 dark:border-[#333639] text-slate-600 dark:text-slate-300">
-                                        {eq.horometroActual || 0} hs
+                                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-slate-100 dark:bg-[#141517] border border-slate-300 dark:border-[#333639] text-slate-600 dark:text-slate-300 shrink-0">
+                                        {eq.horometroActual != null ? `${eq.horometroActual} hs` : 'Sin hs'}
                                     </span>
                                 </div>
 
@@ -407,13 +415,13 @@ export function ServiceDetail() {
             {/* Modal Crear Equipo */}
             {showNewEqModal && (
                 <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 flex items-center justify-center p-4 animate-fade-in">
-                    <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] w-full max-w-2xl shadow-2xl p-6 relative">
+                    <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] w-full max-w-3xl shadow-2xl p-6 relative">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-300 dark:border-[#333639] mb-4">
                             <div>
                                 <h2 className="text-sm font-heading font-black text-slate-900 dark:text-slate-100 uppercase tracking-tight">
                                     Nuevo Equipo para {service.nombre}
                                 </h2>
-                                <p className="text-[11px] text-slate-400">Registra un grupo electrógeno o activo para mantenimiento</p>
+                                <p className="text-[11px] text-slate-400">Registra un activo y asignale perfil / campos de visita opcionales</p>
                             </div>
                             <button
                                 onClick={() => setShowNewEqModal(false)}
@@ -424,16 +432,31 @@ export function ServiceDetail() {
                         </div>
 
                         <form onSubmit={handleCreateEquipment} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
-                            <div>
-                                <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Nombre Identificador *</label>
-                                <input
-                                    type="text"
-                                    required
-                                    placeholder="ej. Grupo CETEC John Deere 60kVA"
-                                    value={eqForm.nombre}
-                                    onChange={(e) => setEqForm({ ...eqForm, nombre: e.target.value })}
-                                    className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-bold"
-                                />
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Nombre Identificador *</label>
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="ej. Grupo CETEC John Deere 60kVA"
+                                        value={eqForm.nombre}
+                                        onChange={(e) => setEqForm({ ...eqForm, nombre: e.target.value })}
+                                        className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-bold"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">Perfil de Equipo (Opcional)</label>
+                                    <select
+                                        value={eqForm.profileId ?? ''}
+                                        onChange={(e) => setEqForm({ ...eqForm, profileId: e.target.value ? parseInt(e.target.value) : null })}
+                                        className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
+                                    >
+                                        <option value="">Sin perfil</option>
+                                        {profiles.map(p => (
+                                            <option key={p.id} value={p.id}>{p.nombre}</option>
+                                        ))}
+                                    </select>
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -469,16 +492,16 @@ export function ServiceDetail() {
                                 </div>
                             </div>
 
-                            {/* Periodicidades de Mantenimiento Preventivo y Mayor */}
+                            {/* Periodicidades por Calendario y Horómetro Opcional */}
                             <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-3">
                                 <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-500 block">
-                                    Periodicidades de Servicio de este Equipo
+                                    Periodicidades de Visitas (Calendario) & Horómetro Opcional
                                 </span>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Periodicidad Regular (Rutina)
+                                            Periodicidad Regular (Calendario)
                                         </label>
                                         <select
                                             value={eqForm.periodicidadRegular || 'MENSUAL'}
@@ -492,25 +515,9 @@ export function ServiceDetail() {
                                             <option value="TRIMESTRAL">Trimestral</option>
                                             <option value="SEMESTRAL">Semestral</option>
                                             <option value="ANUAL">Anual</option>
-                                            <option value="HORAS">Por Horas de Uso</option>
                                             <option value="NINGUNA">Sin Periodicidad</option>
                                         </select>
                                     </div>
-                                    <div>
-                                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Intervalo Horas (Regular)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            placeholder="250 hs"
-                                            value={eqForm.intervaloHorasRegular || ''}
-                                            onChange={(e) => setEqForm({ ...eqForm, intervaloHorasRegular: parseInt(e.target.value) || undefined })}
-                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
                                             Periodicidad Service Mayor
@@ -522,21 +529,9 @@ export function ServiceDetail() {
                                         >
                                             <option value="ANUAL">Anual</option>
                                             <option value="BIANUAL">Bianual (2 Años)</option>
-                                            <option value="HORAS">Por Horas (1000/1500 hs)</option>
+                                            <option value="SEMESTRAL">Semestral</option>
                                             <option value="NINGUNA">No Aplica</option>
                                         </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 uppercase mb-1">
-                                            Intervalo Horas (Mayor)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            placeholder="1000 hs"
-                                            value={eqForm.intervaloHorasService || ''}
-                                            onChange={(e) => setEqForm({ ...eqForm, intervaloHorasService: parseInt(e.target.value) || undefined })}
-                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
-                                        />
                                     </div>
                                 </div>
 
@@ -547,18 +542,26 @@ export function ServiceDetail() {
                                     <input
                                         type="number"
                                         step="0.1"
-                                        placeholder="0.0"
-                                        value={eqForm.horometroActual ?? 0}
-                                        onChange={(e) => setEqForm({ ...eqForm, horometroActual: parseFloat(e.target.value) || 0 })}
+                                        placeholder="Dejar vacío si el equipo no utiliza horómetro"
+                                        value={eqForm.horometroActual ?? ''}
+                                        onChange={(e) => setEqForm({ ...eqForm, horometroActual: e.target.value === '' ? null : parseFloat(e.target.value) })}
                                         className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                     />
                                 </div>
                             </div>
 
-                            {/* Dynamic Specs Builder Component */}
+                            {/* Atributos Fijos Opcionales */}
                             <EquipmentSpecsBuilder
                                 value={specsData}
                                 onChange={(specs) => setSpecsData(specs)}
+                            />
+
+                            {/* Campos de Visita Override */}
+                            <VisitFieldsBuilder
+                                value={visitOverrides}
+                                onChange={setVisitOverrides}
+                                availableSpecKeys={Object.keys(specsData)}
+                                title="Campos de Visita Adicionales / Override del Equipo (Opcional)"
                             />
 
                             {errorMsg && (
@@ -578,9 +581,10 @@ export function ServiceDetail() {
                                 </button>
                                 <button
                                     type="submit"
-                                    className="px-4 py-1.5 text-xs font-heading font-bold text-white bg-amber-600 hover:bg-amber-500 rounded-none shadow-xs uppercase tracking-wider transition-colors"
+                                    disabled={saving}
+                                    className="px-4 py-1.5 text-xs font-heading font-bold text-white bg-amber-600 hover:bg-amber-500 rounded-none shadow-xs uppercase tracking-wider transition-colors disabled:opacity-50"
                                 >
-                                    Guardar Equipo
+                                    {saving ? 'Guardando...' : 'Guardar Equipo'}
                                 </button>
                             </div>
                         </form>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
 import type { ClientDto } from '../api/crm';
-import { Building2, Plus, Search, Phone, ArrowUpRight, X, Check, AlertCircle, Edit3 } from 'lucide-react';
+import { Building2, Plus, Search, Phone, ArrowUpRight, X, Check, AlertCircle, Edit3, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export function Clients() {
@@ -73,6 +73,19 @@ export function Clients() {
         setDrawerOpen(true);
     };
 
+    const handleDeleteClient = async (client: ClientDto, e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!client.id) return;
+        if (!window.confirm(`¿Dar de baja al cliente "${client.razonSocial}"?`)) return;
+        try {
+            await crmApi.deleteClient(client.id);
+            fetchClients();
+        } catch (err) {
+            console.error('Error deleting client:', err);
+            alert('Error al eliminar el cliente.');
+        }
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!formData.razonSocial) return;
@@ -96,7 +109,7 @@ export function Clients() {
         }
     };
 
-    const filtered = clients.filter(c => 
+    const filtered = clients.filter(c =>
         c.razonSocial.toLowerCase().includes(query.toLowerCase()) ||
         (c.cuitRut && c.cuitRut.includes(query))
     );
@@ -165,7 +178,7 @@ export function Clients() {
                             </thead>
                             <tbody className="divide-y divide-slate-200 dark:divide-[#2a2c2e]">
                                 {filtered.map((client) => (
-                                    <tr 
+                                    <tr
                                         key={client.id}
                                         onClick={() => navigate(`/clients/${client.id}`)}
                                         className="hover:bg-slate-100/70 dark:hover:bg-white/5 cursor-pointer transition-colors"
@@ -202,9 +215,16 @@ export function Clients() {
                                                 >
                                                     <Edit3 className="w-3.5 h-3.5" />
                                                 </button>
-                                                <button 
+                                                <button
+                                                    onClick={(e) => handleDeleteClient(client, e)}
+                                                    className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-slate-200 dark:hover:bg-[#282a2d] transition-colors"
+                                                    title="Eliminar Cliente"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                                <button
                                                     className="p-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                                                    title="Ver Sede 360"
+                                                    title="Ver Cliente 360"
                                                 >
                                                     <ArrowUpRight className="w-4 h-4" />
                                                 </button>
@@ -221,7 +241,7 @@ export function Clients() {
             {/* Slide-over Drawer for Client Creation & Edition */}
             {drawerOpen && (
                 <div className="fixed inset-0 z-50 overflow-hidden animate-fade-in">
-                    <div 
+                    <div
                         className="absolute inset-0 bg-black/60"
                         onClick={() => setDrawerOpen(false)}
                     />

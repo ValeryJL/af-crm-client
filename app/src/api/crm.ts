@@ -23,7 +23,34 @@ export interface ContactDto {
     email?: string;
     notas?: string;
     clientId?: number;
-    serviceId?: number;
+    serviceId?: number | null;
+}
+
+export interface FixedFieldSchema {
+    key: string;
+    label: string;
+    type: 'text' | 'number' | 'boolean';
+    unit?: string;
+    defaultValue?: string | number | boolean;
+}
+
+export interface VisitFieldSchema {
+    key: string;
+    label: string;
+    type: 'text' | 'number' | 'boolean';
+    unit?: string;
+    required?: boolean;
+    targetAttribute?: string; // e.g. "" | "horometroActual" | "spec:<SpecKey>"
+}
+
+export interface EquipmentProfileDto {
+    id?: number;
+    nombre: string;
+    descripcion?: string;
+    hasHorometro?: boolean;
+    fixedFieldSchemas?: FixedFieldSchema[];
+    visitFieldSchemas?: VisitFieldSchema[];
+    activo?: boolean;
 }
 
 export interface ServiceDto {
@@ -41,7 +68,7 @@ export interface ServiceDto {
     clientId: number;
     clientRazonSocial?: string;
     totalEquipos?: number;
-    slaStatus?: 'OVERDUE' | 'UPCOMING' | 'ON_TIME';
+    slaStatus?: 'OVERDUE' | 'UPCOMING' | 'ON_TIME' | 'A_DEMANDA';
     diasParaVisita?: number;
     equipments?: EquipmentDto[];
     contacts?: ContactDto[];
@@ -52,13 +79,16 @@ export interface EquipmentPartDto {
     nombreParte: string;
     codigoRepuesto?: string;
     fechaUltimoCambio?: string;
-    vidaUtilMeses?: number;
-    vidaUtilHoras?: number;
+    horometroUltimoCambio?: number | null;
+    vidaUtilMeses?: number | null;
+    vidaUtilHoras?: number | null;
     alertaTempranaDias?: number;
     notas?: string;
     equipmentId?: number;
     equipmentNombre?: string;
     fechaVencimientoEstimada?: string;
+    horasUsadas?: number | null;
+    porcentajeVidaHoras?: number | null;
     vencido?: boolean;
 }
 
@@ -69,16 +99,21 @@ export interface EquipmentDto {
     modelo?: string;
     numeroSerie?: string;
     ubicacion?: string;
-    horometroActual?: number;
-    periodicidadRegular?: string; // SEMANAL, QUINCENAL, MENSUAL, BIMESTRAL, TRIMESTRAL, SEMESTRAL, ANUAL, HORAS, NINGUNA
-    intervaloHorasRegular?: number; // e.g. 250
+    horometroActual?: number | null;
+    periodicidadRegular?: string;
+    intervaloHorasRegular?: number | null;
     fechaUltimaVisitaRegular?: string;
     fechaProximaVisitaRegular?: string;
-    periodicidadServiceMayor?: string; // ANUAL, BIANUAL, HORAS, NINGUNA
-    intervaloHorasService?: number; // e.g. 1000
+    periodicidadServiceMayor?: string;
+    intervaloHorasService?: number | null;
     fechaUltimoServiceMayor?: string;
     fechaProximoServiceMayor?: string;
     specs?: Record<string, any>;
+    profileId?: number | null;
+    profileNombre?: string;
+    hasHorometro?: boolean;
+    visitFieldsOverride?: VisitFieldSchema[];
+    visitFields?: VisitFieldSchema[];
     notas?: string;
     activo?: boolean;
     serviceId: number;
@@ -107,6 +142,7 @@ export interface WorkOrderDto {
     firmaClienteNombre?: string;
     firmaClienteDni?: string;
     observacionesCierre?: string;
+    equipments?: EquipmentDto[];
 }
 
 export interface SlaAlertDto {
@@ -134,12 +170,26 @@ export const crmApi = {
     updateClient: (id: number, client: ClientDto) => apiClient.put<ClientDto>(`/clients/${id}`, client),
     deleteClient: (id: number) => apiClient.delete(`/clients/${id}`),
 
+    // Contacts
+    getContactsByClient: (clientId: number) => apiClient.get<ContactDto[]>(`/contacts/client/${clientId}`),
+    createContact: (contact: ContactDto) => apiClient.post<ContactDto>('/contacts', contact),
+    updateContact: (id: number, contact: ContactDto) => apiClient.put<ContactDto>(`/contacts/${id}`, contact),
+    deleteContact: (id: number) => apiClient.delete(`/contacts/${id}`),
+
     // Services
     getServices: () => apiClient.get<ServiceDto[]>('/services'),
     getServicesByClient: (clientId: number) => apiClient.get<ServiceDto[]>(`/services/client/${clientId}`),
     getServiceById: (id: number) => apiClient.get<ServiceDto>(`/services/${id}`),
     createService: (service: ServiceDto) => apiClient.post<ServiceDto>('/services', service),
     updateService: (id: number, service: ServiceDto) => apiClient.put<ServiceDto>(`/services/${id}`, service),
+    deleteService: (id: number) => apiClient.delete(`/services/${id}`),
+
+    // Equipment Profiles (Asset Profiles estilo ThingsBoard)
+    getEquipmentProfiles: () => apiClient.get<EquipmentProfileDto[]>('/equipment-profiles'),
+    getEquipmentProfileById: (id: number) => apiClient.get<EquipmentProfileDto>(`/equipment-profiles/${id}`),
+    createEquipmentProfile: (profile: EquipmentProfileDto) => apiClient.post<EquipmentProfileDto>('/equipment-profiles', profile),
+    updateEquipmentProfile: (id: number, profile: EquipmentProfileDto) => apiClient.put<EquipmentProfileDto>(`/equipment-profiles/${id}`, profile),
+    deleteEquipmentProfile: (id: number) => apiClient.delete(`/equipment-profiles/${id}`),
 
     // Equipments
     getEquipments: () => apiClient.get<EquipmentDto[]>('/equipments'),
@@ -147,7 +197,9 @@ export const crmApi = {
     getEquipmentById: (id: number) => apiClient.get<EquipmentDto>(`/equipments/${id}`),
     createEquipment: (eq: EquipmentDto) => apiClient.post<EquipmentDto>('/equipments', eq),
     updateEquipment: (id: number, eq: EquipmentDto) => apiClient.put<EquipmentDto>(`/equipments/${id}`, eq),
+    deleteEquipment: (id: number) => apiClient.delete(`/equipments/${id}`),
     addPart: (eqId: number, part: EquipmentPartDto) => apiClient.post<EquipmentPartDto>(`/equipments/${eqId}/parts`, part),
+    updatePart: (partId: number, part: EquipmentPartDto) => apiClient.put<EquipmentPartDto>(`/equipments/parts/${partId}`, part),
     deletePart: (partId: number) => apiClient.delete(`/equipments/parts/${partId}`),
 
     // Work Orders
