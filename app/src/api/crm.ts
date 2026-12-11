@@ -87,7 +87,9 @@ export interface EquipmentPartDto {
     equipmentId?: number;
     equipmentNombre?: string;
     fechaVencimientoEstimada?: string;
+    horometroActualEquipo?: number | null;
     horasUsadas?: number | null;
+    horasRestantes?: number | null;
     porcentajeVidaHoras?: number | null;
     vencido?: boolean;
 }
@@ -114,6 +116,7 @@ export interface EquipmentDto {
     hasHorometro?: boolean;
     visitFieldsOverride?: VisitFieldSchema[];
     visitFields?: VisitFieldSchema[];
+    effectiveVisitFields?: VisitFieldSchema[];
     notas?: string;
     activo?: boolean;
     serviceId: number;

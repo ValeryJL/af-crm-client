@@ -205,7 +205,7 @@ export function WorkOrderReport() {
                     equipments.map((eq) => {
                         const eqId = eq.id!;
                         const eqValues = equipmentReports[String(eqId)] || {};
-                        const visitFields = eq.visitFields || [];
+                        const visitFields = eq.effectiveVisitFields || eq.visitFields || [];
                         const hasCorrelatedHorometroField = visitFields.some(f => f.targetAttribute === 'horometroActual');
                         const showFallbackHorometro = Boolean(eq.hasHorometro) && !hasCorrelatedHorometroField;
                         const parts = eq.parts || [];

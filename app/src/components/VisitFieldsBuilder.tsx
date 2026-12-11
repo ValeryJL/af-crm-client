@@ -6,15 +6,18 @@ interface VisitFieldsBuilderProps {
     value: VisitFieldSchema[];
     onChange: (fields: VisitFieldSchema[]) => void;
     specKeys?: string[];
+    availableSpecKeys?: string[];
     title?: string;
 }
 
 export const VisitFieldsBuilder: React.FC<VisitFieldsBuilderProps> = ({
     value = [],
     onChange,
-    specKeys = [],
+    specKeys,
+    availableSpecKeys,
     title = 'Campos de Visita & Correlación con Atributos'
 }) => {
+    const resolvedSpecKeys = availableSpecKeys ?? specKeys ?? [];
     const handleAdd = () => {
         onChange([
             ...value,
@@ -146,7 +149,7 @@ export const VisitFieldsBuilder: React.FC<VisitFieldsBuilderProps> = ({
                                         onChange={(e) => {
                                             const v = e.target.value;
                                             if (v === '__spec__') {
-                                                const defaultKey = specKeys[0] || field.label || 'Atributo';
+                                                const defaultKey = resolvedSpecKeys[0] || field.label || 'Atributo';
                                                 handleUpdate(idx, { targetAttribute: `spec:${defaultKey}` });
                                             } else {
                                                 handleUpdate(idx, { targetAttribute: v });
@@ -169,9 +172,9 @@ export const VisitFieldsBuilder: React.FC<VisitFieldsBuilderProps> = ({
                                             className="flex-1 min-w-[160px] text-[11px] p-1 border border-amber-500/50 bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                         />
                                     )}
-                                    {isSpecTarget && specKeys.length > 0 && (
+                                    {isSpecTarget && resolvedSpecKeys.length > 0 && (
                                         <datalist id={`spec-keys-list-${idx}`}>
-                                            {specKeys.map((k) => (
+                                            {resolvedSpecKeys.map((k) => (
                                                 <option key={k} value={k} />
                                             ))}
                                         </datalist>
