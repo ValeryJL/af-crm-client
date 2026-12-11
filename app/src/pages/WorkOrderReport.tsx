@@ -3,7 +3,7 @@ import { crmApi } from '../api/crm';
 import type { WorkOrderDto, EquipmentDto, VisitFieldSchema } from '../api/crm';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-    ArrowLeft, CheckCircle2, Wrench, Gauge, FileText, Link2, HardHat, Settings2
+    ArrowLeft, CheckCircle2, Wrench, Gauge, FileText, Link2, HardHat, Settings2, Play, AlertTriangle, Calendar, User
 } from 'lucide-react';
 
 export function WorkOrderReport() {
@@ -71,9 +71,27 @@ export function WorkOrderReport() {
         }));
     };
 
+    const handleStartVisit = async () => {
+        if (!order?.id) return;
+        try {
+            setSaving(true);
+            await crmApi.updateWorkOrderStatus(order.id, 'EN_CURSO');
+            await loadData(order.id);
+        } catch (e: any) {
+            console.error('Error starting work order:', e);
+            alert(e.response?.data?.message || 'No se pudo iniciar la orden de trabajo.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
     const handleCompleteReport = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!order?.id) return;
+        if (order.estado !== 'EN_CURSO') {
+            alert('Solo se puede cerrar una Orden de Trabajo que esté EN_CURSO.');
+            return;
+        }
 
         try {
             setSaving(true);
@@ -90,10 +108,10 @@ export function WorkOrderReport() {
 
             await crmApi.completeWorkOrder(order.id, reportPayload);
             alert('¡Orden de trabajo completada! SLA, atributos correlacionados y consumibles actualizados.');
-            navigate('/work-orders');
-        } catch (e) {
+            navigate(-1);
+        } catch (e: any) {
             console.error('Error completing work order:', e);
-            alert('Error al cerrar la orden de trabajo.');
+            alert(e.response?.data?.message || 'Error al cerrar la orden de trabajo.');
         } finally {
             setSaving(false);
         }
@@ -107,20 +125,24 @@ export function WorkOrderReport() {
     }
 
     const isCompleted = order.estado === 'COMPLETADA';
+    const isInProgress = order.estado === 'EN_CURSO';
+    const isCancelled = order.estado === 'CANCELADA';
+    const canStartFromReport = order.estado === 'ASIGNADA' && Boolean(order.fechaProgramada) && Boolean(order.tecnicoId);
+    const isFormLocked = !isInProgress;
 
     const renderFieldInput = (eqId: number, field: VisitFieldSchema, currentVal: any) => {
         if (field.type === 'boolean') {
             const strVal = currentVal === true ? 'true' : currentVal === false ? 'false' : '';
             return (
                 <select
-                    disabled={isCompleted}
+                    disabled={isFormLocked}
                     required={Boolean(field.required)}
                     value={strVal}
                     onChange={(e) => {
                         const v = e.target.value;
                         setFieldValue(eqId, field.key, v === '' ? undefined : v === 'true');
                     }}
-                    className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                    className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                 >
                     <option value="">-- Seleccionar --</option>
                     <option value="true">Sí / OK</option>
@@ -134,12 +156,12 @@ export function WorkOrderReport() {
                 <input
                     type="number"
                     step="any"
-                    disabled={isCompleted}
+                    disabled={isFormLocked}
                     required={Boolean(field.required)}
                     placeholder={field.unit ? `Ingresar (${field.unit})` : 'Ingresar valor'}
                     value={currentVal ?? ''}
                     onChange={(e) => setFieldValue(eqId, field.key, e.target.value === '' ? '' : parseFloat(e.target.value))}
-                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                 />
             );
         }
@@ -147,12 +169,12 @@ export function WorkOrderReport() {
         return (
             <input
                 type="text"
-                disabled={isCompleted}
+                disabled={isFormLocked}
                 required={Boolean(field.required)}
                 placeholder={field.unit ? `Ingresar (${field.unit})` : 'Ingresar valor'}
                 value={currentVal ?? ''}
                 onChange={(e) => setFieldValue(eqId, field.key, e.target.value)}
-                className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                className="w-full text-xs font-mono p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
             />
         );
     };
@@ -162,24 +184,45 @@ export function WorkOrderReport() {
             {/* Top Navigation */}
             <div className="flex items-center gap-3 pb-4 border-b border-slate-300 dark:border-[#333639]">
                 <button
-                    onClick={() => navigate('/work-orders')}
+                    onClick={() => navigate(-1)}
                     className="p-2 text-slate-400 hover:text-white hover:bg-slate-200 dark:hover:bg-[#282a2d] rounded-none transition-colors"
-                    title="Volver a Órdenes"
+                    title="Volver"
                 >
                     <ArrowLeft className="w-5 h-5" />
                 </button>
                 <div className="flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-none border border-amber-500/30">
                             {order.numeroOt}
+                        </span>
+                        <span className={`font-mono text-[10px] font-black uppercase px-2 py-0.5 border ${
+                            isCompleted
+                                ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                                : isInProgress
+                                    ? 'bg-amber-500/15 text-amber-500 border-amber-500/30'
+                                    : isCancelled
+                                        ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
+                                        : 'bg-slate-200 dark:bg-[#25282c] text-slate-600 dark:text-slate-300 border-slate-300 dark:border-[#333639]'
+                        }`}>
+                            {order.estado}
                         </span>
                         <h1 className="text-xl sm:text-2xl font-heading font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">
                             Reporte Técnico de Visita
                         </h1>
                     </div>
                     <p className="text-xs text-slate-400 mt-0.5 font-mono">
-                        {order.clientRazonSocial} — {order.serviceNombre} ({order.direccionFisica})
+                        {order.clientRazonSocial} — {order.serviceNombre} ({order.direccionFisica || 'Sin dirección'})
                     </p>
+                    <div className="flex flex-wrap items-center gap-4 mt-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5 text-amber-500" />
+                            {order.fechaProgramada ? order.fechaProgramada.replace('T', ' ').slice(0, 16) : 'Sin fecha programada'}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                            <User className="w-3.5 h-3.5 text-amber-500" />
+                            {order.tecnicoNombre || 'Sin técnico asignado'}
+                        </span>
+                    </div>
                 </div>
             </div>
 
@@ -187,8 +230,55 @@ export function WorkOrderReport() {
                 <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-none flex items-center gap-3 text-emerald-400">
                     <CheckCircle2 className="w-5 h-5 shrink-0" />
                     <span className="text-xs font-mono font-bold">
-                        Orden completada. El ciclo SLA, los atributos correlacionados de los equipos y los repuestos reemplazados fueron actualizados.
+                        Orden completada (solo lectura). El ciclo SLA, los atributos correlacionados de los equipos y los repuestos reemplazados fueron actualizados.
                     </span>
+                </div>
+            )}
+
+            {isCancelled && (
+                <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-none flex items-center gap-3 text-rose-400">
+                    <AlertTriangle className="w-5 h-5 shrink-0" />
+                    <span className="text-xs font-mono font-bold">
+                        Esta orden está CANCELADA y no puede iniciarse ni completarse.
+                    </span>
+                </div>
+            )}
+
+            {!isCompleted && !isInProgress && !isCancelled && (
+                <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5 text-amber-600 dark:text-amber-400">
+                        <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                        <div className="text-xs font-mono">
+                            <p className="font-bold uppercase">Reporte bloqueado hasta iniciar la visita</p>
+                            {canStartFromReport ? (
+                                <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                                    La OT tiene fecha y técnico asignado. Iniciala en <strong>EN_CURSO</strong> para habilitar la carga de mediciones y el cierre.
+                                </p>
+                            ) : (
+                                <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                                    Para poder iniciar y completar esta OT primero debés asignar:{' '}
+                                    <strong>
+                                        {[
+                                            !order.fechaProgramada ? 'Fecha programada' : '',
+                                            !order.tecnicoId ? 'Técnico asignado' : ''
+                                        ].filter(Boolean).join(' y ')}
+                                    </strong>{' '}
+                                    desde el Planificador Semanal o el listado de OTs.
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    {canStartFromReport && (
+                        <button
+                            type="button"
+                            disabled={saving}
+                            onClick={handleStartVisit}
+                            className="flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-heading font-bold text-xs uppercase tracking-wider shrink-0 disabled:opacity-50"
+                        >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>Iniciar Visita (En Curso)</span>
+                        </button>
+                    )}
                 </div>
             )}
 
@@ -258,11 +348,11 @@ export function WorkOrderReport() {
                                                 <input
                                                     type="number"
                                                     step="any"
-                                                    disabled={isCompleted}
+                                                    disabled={isFormLocked}
                                                     placeholder="Opcional (hs)"
                                                     value={eqValues.__horometroActual ?? ''}
                                                     onChange={(e) => setFieldValue(eqId, '__horometroActual', e.target.value === '' ? '' : parseFloat(e.target.value))}
-                                                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                                                    className="w-full text-xs font-mono font-bold p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                                                 />
                                             </div>
                                         )}
@@ -311,7 +401,7 @@ export function WorkOrderReport() {
                                                     >
                                                         <input
                                                             type="checkbox"
-                                                            disabled={isCompleted}
+                                                            disabled={isFormLocked}
                                                             checked={checked}
                                                             onChange={(e) => setRepuestosReemplazados(prev => ({
                                                                 ...prev,
@@ -361,11 +451,11 @@ export function WorkOrderReport() {
                         </label>
                         <textarea
                             rows={3}
-                            disabled={isCompleted}
+                            disabled={isFormLocked}
                             value={observaciones}
                             onChange={(e) => setObservaciones(e.target.value)}
                             placeholder="Detalle de trabajos realizados, anomalías detectadas o recomendaciones..."
-                            className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                            className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                         />
                     </div>
 
@@ -376,11 +466,11 @@ export function WorkOrderReport() {
                             </label>
                             <input
                                 type="text"
-                                disabled={isCompleted}
+                                disabled={isFormLocked}
                                 value={firmaNombre}
                                 onChange={(e) => setFirmaNombre(e.target.value)}
                                 placeholder="Persona que recibe el servicio"
-                                className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                                className="w-full text-xs p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                             />
                         </div>
                         <div>
@@ -389,21 +479,21 @@ export function WorkOrderReport() {
                             </label>
                             <input
                                 type="text"
-                                disabled={isCompleted}
+                                disabled={isFormLocked}
                                 value={firmaDni}
                                 onChange={(e) => setFirmaDni(e.target.value)}
                                 placeholder="Opcional"
-                                className="w-full text-xs font-mono p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500"
+                                className="w-full text-xs font-mono p-2.5 border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-900 dark:text-slate-100 outline-none focus:border-amber-500 disabled:opacity-60"
                             />
                         </div>
                     </div>
                 </div>
 
-                {!isCompleted && (
+                {isInProgress && (
                     <div className="flex justify-end gap-3">
                         <button
                             type="button"
-                            onClick={() => navigate('/work-orders')}
+                            onClick={() => navigate(-1)}
                             className="px-4 py-2.5 text-xs font-bold uppercase text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
                         >
                             Cancelar

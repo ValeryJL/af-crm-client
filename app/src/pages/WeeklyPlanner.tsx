@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { crmApi } from '../api/crm';
 import type { WorkOrderDto, ServiceDto, EquipmentDto } from '../api/crm';
 import { 
-    Calendar, ChevronLeft, ChevronRight, Plus, Clock, User, 
-    Wrench, AlertTriangle, CheckCircle2, MoreVertical, X, 
-    ArrowRight, Sparkles, Filter, HardHat, FileText, Check, AlertCircle, RefreshCw,
-    Play, Eye, ExternalLink, Move
+    ChevronLeft, ChevronRight, Plus, User, 
+    CheckCircle2, X, 
+    ArrowRight, Sparkles, FileText, Check, AlertCircle,
+    Play, Move, Save, Trash2, AlertTriangle
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -26,8 +26,16 @@ interface TechnicianUser {
     nombre: string;
     apellido: string;
     email: string;
-    role: string;
+    role?: string;
+    rol?: string;
 }
+
+const formatLocalIso = (date: Date): string => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+};
 
 export function WeeklyPlanner() {
     const [currentDate, setCurrentDate] = useState<Date>(new Date());
@@ -35,7 +43,7 @@ export function WeeklyPlanner() {
     const [services, setServices] = useState<ServiceDto[]>([]);
     const [equipments, setEquipments] = useState<EquipmentDto[]>([]);
     const [technicians, setTechnicians] = useState<TechnicianUser[]>([]);
-    const [loading, setLoading] = useState(true);
+    const [, setLoading] = useState(true);
 
     // Left Pool Tab: 'PENDING' | 'SUGGESTIONS'
     const [poolTab, setPoolTab] = useState<'PENDING' | 'SUGGESTIONS'>('PENDING');
@@ -46,6 +54,16 @@ export function WeeklyPlanner() {
 
     // Selected order for detailed modal / slide-over
     const [selectedOrder, setSelectedOrder] = useState<WorkOrderDto | null>(null);
+    const [detailDate, setDetailDate] = useState<string>('');
+    const [detailTecnicoId, setDetailTecnicoId] = useState<number | undefined>(undefined);
+    const [detailError, setDetailError] = useState<string | null>(null);
+
+    const openOrderDetail = (order: WorkOrderDto) => {
+        setSelectedOrder(order);
+        setDetailDate(order.fechaProgramada ? order.fechaProgramada.split('T')[0] : '');
+        setDetailTecnicoId(order.tecnicoId);
+        setDetailError(null);
+    };
 
     // Modals
     const [assignModal, setAssignModal] = useState<{
@@ -108,12 +126,12 @@ export function WeeklyPlanner() {
 
         const days = [];
         const dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = formatLocalIso(new Date());
 
         for (let i = 0; i < 7; i++) {
             const current = new Date(monday);
             current.setDate(monday.getDate() + i);
-            const iso = current.toISOString().split('T')[0];
+            const iso = formatLocalIso(current);
             days.push({
                 iso,
                 name: dayNames[i],
@@ -146,8 +164,10 @@ export function WeeklyPlanner() {
         setCurrentDate(new Date());
     };
 
-    // Work Orders unassigned or without scheduled date
-    const unscheduledOrders = workOrders.filter(wo => !wo.fechaProgramada);
+    // Work Orders active without scheduled date
+    const unscheduledOrders = workOrders.filter(
+        wo => !wo.fechaProgramada && wo.estado !== 'COMPLETADA' && wo.estado !== 'CANCELADA'
+    );
 
     // Helper: compute current period [start, end] for a calendar frequency
     const getPeriodBounds = (freq?: string): { start: Date; end: Date } | null => {
@@ -312,14 +332,66 @@ export function WeeklyPlanner() {
 
     // Quick Status Update
     const handleStatusTransition = async (orderId: number, newStatus: string) => {
+        setDetailError(null);
         try {
-            await crmApi.updateWorkOrderStatus(orderId, newStatus);
+            setSaving(true);
+            const res = await crmApi.updateWorkOrderStatus(orderId, newStatus);
             if (selectedOrder && selectedOrder.id === orderId) {
-                setSelectedOrder(prev => prev ? { ...prev, estado: newStatus as any } : null);
+                openOrderDetail(res.data);
             }
-            loadData();
-        } catch (e) {
+            await loadData();
+        } catch (e: any) {
             console.error('Error transitioning order status:', e);
+            const msg = e.response?.data?.message || 'No se pudo cambiar el estado de la orden.';
+            if (selectedOrder && selectedOrder.id === orderId) {
+                setDetailError(msg);
+            } else {
+                alert(msg);
+            }
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    // Save inline Fecha / Técnico changes from Detail Modal
+    const handleSaveDetailSchedule = async () => {
+        if (!selectedOrder?.id) return;
+        setDetailError(null);
+        try {
+            setSaving(true);
+            const isInProgress = selectedOrder.estado === 'EN_CURSO';
+            const clearDate = !isInProgress && !detailDate;
+            const fechaIso = !isInProgress && detailDate ? `${detailDate}T09:00:00` : undefined;
+            const clearTecnico = !isInProgress && !detailTecnicoId;
+            const res = await crmApi.scheduleWorkOrder(
+                selectedOrder.id,
+                fechaIso,
+                detailTecnicoId,
+                { clearDate, clearTecnico }
+            );
+            openOrderDetail(res.data);
+            await loadData();
+        } catch (e: any) {
+            console.error('Error updating schedule from detail:', e);
+            setDetailError(e.response?.data?.message || 'Error al guardar fecha/técnico.');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleDeleteFromDetail = async () => {
+        if (!selectedOrder?.id) return;
+        if (!window.confirm(`¿Confirmás eliminar permanentemente la orden ${selectedOrder.numeroOt || `#${selectedOrder.id}`}?`)) return;
+        try {
+            setSaving(true);
+            await crmApi.deleteWorkOrder(selectedOrder.id);
+            setSelectedOrder(null);
+            await loadData();
+        } catch (e: any) {
+            console.error('Error deleting order:', e);
+            setDetailError(e.response?.data?.message || 'No se pudo eliminar la orden.');
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -340,15 +412,15 @@ export function WeeklyPlanner() {
                 await crmApi.scheduleWorkOrder(
                     assignModal.order.id!,
                     targetDateTime,
-                    assignModal.tecnicoId
+                    assignModal.tecnicoId,
+                    { clearTecnico: !assignModal.tecnicoId }
                 );
-                await crmApi.updateWorkOrderStatus(assignModal.order.id!, 'ASIGNADA');
             } else if (assignModal.suggestion) {
                 const sug = assignModal.suggestion;
                 await crmApi.createWorkOrder({
                     serviceId: sug.serviceId,
                     tipo: sug.tipo,
-                    estado: 'ASIGNADA',
+                    estado: assignModal.tecnicoId ? 'ASIGNADA' : 'PENDIENTE',
                     fechaProgramada: targetDateTime,
                     tecnicoId: assignModal.tecnicoId,
                     descripcion: `[Generado Automáticamente] ${sug.motivo}${sug.equipmentNombre ? ` — Equipo: ${sug.equipmentNombre}` : ''}`
@@ -377,7 +449,7 @@ export function WeeklyPlanner() {
             await crmApi.createWorkOrder({
                 serviceId: quickOrderForm.serviceId,
                 tipo: quickOrderForm.tipo,
-                estado: fecha ? 'ASIGNADA' : 'PENDIENTE',
+                estado: (fecha && quickOrderForm.tecnicoId) ? 'ASIGNADA' : 'PENDIENTE',
                 fechaProgramada: fecha,
                 tecnicoId: quickOrderForm.tecnicoId,
                 descripcion: quickOrderForm.descripcion
@@ -399,24 +471,35 @@ export function WeeklyPlanner() {
         }
     };
 
-    // Unschedule work order (back to pool)
+    // Unschedule work order (back to pool) — only allowed for PENDIENTE / ASIGNADA
     const handleUnschedule = async (orderId: number) => {
+        setDetailError(null);
         try {
-            await crmApi.updateWorkOrder(orderId, {
-                fechaProgramada: undefined,
-                estado: 'PENDIENTE'
-            });
+            setSaving(true);
+            const res = await crmApi.scheduleWorkOrder(orderId, undefined, undefined, { clearDate: true });
             if (selectedOrder && selectedOrder.id === orderId) {
-                setSelectedOrder(null);
+                openOrderDetail(res.data);
             }
-            loadData();
-        } catch (e) {
+            await loadData();
+        } catch (e: any) {
             console.error('Error unscheduling order:', e);
+            const msg = e.response?.data?.message || 'No se pudo desprogramar la orden.';
+            if (selectedOrder && selectedOrder.id === orderId) {
+                setDetailError(msg);
+            } else {
+                alert(msg);
+            }
+        } finally {
+            setSaving(false);
         }
     };
 
     // Native Drag and Drop Handlers
     const handleDragStart = (e: React.DragEvent, itemType: 'ORDER' | 'SUGGESTION', data: any) => {
+        if (itemType === 'ORDER' && data.estado !== 'PENDIENTE' && data.estado !== 'ASIGNADA') {
+            e.preventDefault();
+            return;
+        }
         e.dataTransfer.setData('text/plain', JSON.stringify({ itemType, data }));
         e.dataTransfer.effectAllowed = 'move';
     };
@@ -431,23 +514,24 @@ export function WeeklyPlanner() {
             const targetDateTime = `${targetDayIso}T09:00:00`;
 
             if (payload.itemType === 'ORDER') {
+                if (payload.data.estado !== 'PENDIENTE' && payload.data.estado !== 'ASIGNADA') return;
                 const orderId = payload.data.id;
                 await crmApi.scheduleWorkOrder(orderId, targetDateTime);
-                await crmApi.updateWorkOrderStatus(orderId, 'ASIGNADA');
                 loadData();
             } else if (payload.itemType === 'SUGGESTION') {
                 const sug: SuggestionItem = payload.data;
                 await crmApi.createWorkOrder({
                     serviceId: sug.serviceId,
                     tipo: sug.tipo,
-                    estado: 'ASIGNADA',
+                    estado: 'PENDIENTE',
                     fechaProgramada: targetDateTime,
                     descripcion: `[Generado Automáticamente] ${sug.motivo}${sug.equipmentNombre ? ` — Equipo: ${sug.equipmentNombre}` : ''}`
                 } as WorkOrderDto);
                 loadData();
             }
-        } catch (err) {
+        } catch (err: any) {
             console.error('Error handling drop on day:', err);
+            alert(err.response?.data?.message || 'No se pudo mover la orden a ese día.');
         }
     };
 
@@ -459,6 +543,7 @@ export function WeeklyPlanner() {
             if (!raw) return;
             const payload = JSON.parse(raw);
             if (payload.itemType === 'ORDER' && payload.data.id) {
+                if (payload.data.estado !== 'PENDIENTE' && payload.data.estado !== 'ASIGNADA') return;
                 await handleUnschedule(payload.data.id);
             }
         } catch (err) {
@@ -592,9 +677,9 @@ export function WeeklyPlanner() {
                                 unscheduledOrders.map((order) => (
                                     <div
                                         key={order.id}
-                                        draggable
+                                        draggable={order.estado === 'PENDIENTE' || order.estado === 'ASIGNADA'}
                                         onDragStart={(e) => handleDragStart(e, 'ORDER', order)}
-                                        onClick={() => setSelectedOrder(order)}
+                                        onClick={() => openOrderDetail(order)}
                                         className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] rounded-none hover:border-amber-500 cursor-grab active:cursor-grabbing transition-colors space-y-2 shadow-2xs"
                                     >
                                         <div className="flex items-start justify-between gap-1">
@@ -763,19 +848,28 @@ export function WeeklyPlanner() {
                                             dayOrders.map((order) => {
                                                 const isCompleted = order.estado === 'COMPLETADA';
                                                 const isInProgress = order.estado === 'EN_CURSO';
+                                                const isCancelled = order.estado === 'CANCELADA';
+                                                const canDrag = order.estado === 'PENDIENTE' || order.estado === 'ASIGNADA';
+                                                const canStart = order.estado === 'ASIGNADA' && Boolean(order.fechaProgramada) && Boolean(order.tecnicoId);
 
                                                 return (
                                                     <div
                                                         key={order.id}
-                                                        draggable
+                                                        draggable={canDrag}
                                                         onDragStart={(e) => handleDragStart(e, 'ORDER', order)}
-                                                        onClick={() => setSelectedOrder(order)}
-                                                        className={`p-2.5 rounded-none border cursor-pointer hover:shadow-md transition-all space-y-1.5 ${
+                                                        onClick={() => openOrderDetail(order)}
+                                                        className={`p-2.5 rounded-none border transition-all space-y-1.5 ${
+                                                            canDrag ? 'cursor-grab active:cursor-grabbing hover:shadow-md' : 'cursor-pointer hover:shadow-sm'
+                                                        } ${
                                                             isCompleted
                                                                 ? 'bg-emerald-500/5 border-emerald-500/30'
                                                                 : isInProgress
                                                                     ? 'bg-amber-500/10 border-amber-500/50 ring-1 ring-amber-500/30'
-                                                                    : 'bg-slate-50 dark:bg-[#141517] border-slate-200 dark:border-[#333639] hover:border-amber-500'
+                                                                    : isCancelled
+                                                                        ? 'bg-rose-500/5 border-rose-500/30 opacity-75'
+                                                                        : !order.tecnicoId
+                                                                            ? 'bg-slate-50 dark:bg-[#141517] border-dashed border-amber-500/50 hover:border-amber-500'
+                                                                            : 'bg-slate-50 dark:bg-[#141517] border-slate-200 dark:border-[#333639] hover:border-amber-500'
                                                         }`}
                                                     >
                                                         <div className="flex items-start justify-between gap-1">
@@ -787,7 +881,9 @@ export function WeeklyPlanner() {
                                                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                                                     : isInProgress
                                                                         ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                                                        : 'bg-slate-200 dark:bg-[#25282c] text-slate-600 dark:text-slate-300'
+                                                                        : isCancelled
+                                                                            ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                                                            : 'bg-slate-200 dark:bg-[#25282c] text-slate-600 dark:text-slate-300'
                                                             }`}>
                                                                 {order.estado}
                                                             </span>
@@ -807,14 +903,16 @@ export function WeeklyPlanner() {
                                                         </p>
 
                                                         {/* Técnico y Botón Rápido de Estado */}
-                                                        <div className="pt-1.5 border-t border-slate-200 dark:border-[#333639] flex items-center justify-between text-[10px]">
-                                                            <div className="flex items-center gap-1 text-slate-700 dark:text-slate-300 font-mono truncate max-w-[100px]">
-                                                                <User className="w-3 h-3 text-amber-500 shrink-0" />
+                                                        <div className="pt-1.5 border-t border-slate-200 dark:border-[#333639] flex items-center justify-between text-[10px] gap-1">
+                                                            <div className={`flex items-center gap-1 font-mono truncate max-w-[110px] ${
+                                                                !order.tecnicoId ? 'text-rose-500 font-bold' : 'text-slate-700 dark:text-slate-300'
+                                                            }`}>
+                                                                <User className={`w-3 h-3 shrink-0 ${!order.tecnicoId ? 'text-rose-500' : 'text-amber-500'}`} />
                                                                 <span className="truncate">{order.tecnicoNombre || 'Sin técnico'}</span>
                                                             </div>
                                                             
                                                             <div className="flex items-center gap-1 shrink-0">
-                                                                {order.estado !== 'COMPLETADA' && order.estado !== 'EN_CURSO' && (
+                                                                {canStart && (
                                                                     <button
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
@@ -827,7 +925,7 @@ export function WeeklyPlanner() {
                                                                         <span>Iniciar</span>
                                                                     </button>
                                                                 )}
-                                                                {order.estado === 'EN_CURSO' && (
+                                                                {isInProgress && (
                                                                     <button
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
@@ -855,117 +953,236 @@ export function WeeklyPlanner() {
             </div>
 
             {/* Modal / Slide-Over: Detalle Completo de Orden de Trabajo */}
-            {selectedOrder && (
-                <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
-                    <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none max-w-lg w-full p-5 shadow-2xl space-y-4">
-                        <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#333639]">
-                            <div className="flex items-center gap-2">
-                                <span className="font-mono text-sm font-black text-amber-500">
-                                    {selectedOrder.numeroOt}
-                                </span>
-                                <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 ${
-                                    selectedOrder.estado === 'COMPLETADA'
-                                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                        : selectedOrder.estado === 'EN_CURSO'
-                                            ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                                            : 'bg-slate-200 dark:bg-[#25282c] text-slate-700 dark:text-slate-300'
-                                }`}>
-                                    {selectedOrder.estado}
-                                </span>
-                            </div>
-                            <button onClick={() => setSelectedOrder(null)} className="text-slate-400 hover:text-white">
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
+            {selectedOrder && (() => {
+                const isCompleted = selectedOrder.estado === 'COMPLETADA';
+                const isInProgress = selectedOrder.estado === 'EN_CURSO';
+                const isCancelled = selectedOrder.estado === 'CANCELADA';
+                const canEditDate = selectedOrder.estado === 'PENDIENTE' || selectedOrder.estado === 'ASIGNADA';
+                const canEditTech = !isCompleted && !isCancelled;
+                const origDate = selectedOrder.fechaProgramada ? selectedOrder.fechaProgramada.split('T')[0] : '';
+                const hasScheduleChanges = detailDate !== origDate || detailTecnicoId !== selectedOrder.tecnicoId;
+                const canStartOrder = selectedOrder.estado === 'ASIGNADA' && Boolean(selectedOrder.fechaProgramada) && Boolean(selectedOrder.tecnicoId) && !hasScheduleChanges;
+                const canUnscheduleOrder = Boolean(selectedOrder.fechaProgramada) && (selectedOrder.estado === 'PENDIENTE' || selectedOrder.estado === 'ASIGNADA');
 
-                        {/* Datos Sede & Cliente */}
-                        <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-2">
-                            <div>
+                return (
+                    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+                        <div className="bg-white dark:bg-[#1e2022] border border-slate-300 dark:border-[#333639] rounded-none max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+                            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#333639]">
+                                <div className="flex items-center gap-2">
+                                    <span className="font-mono text-sm font-black text-amber-500">
+                                        {selectedOrder.numeroOt}
+                                    </span>
+                                    <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 ${
+                                        isCompleted
+                                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                            : isInProgress
+                                                ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                                : isCancelled
+                                                    ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                                                    : 'bg-slate-200 dark:bg-[#25282c] text-slate-700 dark:text-slate-300'
+                                    }`}>
+                                        {selectedOrder.estado}
+                                    </span>
+                                    <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 bg-slate-100 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] text-slate-500">
+                                        {selectedOrder.tipo}
+                                    </span>
+                                </div>
+                                <button onClick={() => setSelectedOrder(null)} className="text-slate-400 hover:text-white">
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            {/* Datos Sede & Cliente */}
+                            <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-1">
                                 <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block">Sede y Cliente</span>
                                 <h3 className="font-heading font-black text-slate-800 dark:text-slate-100 text-sm">
                                     {selectedOrder.serviceNombre}
                                 </h3>
                                 <p className="text-xs text-amber-500 font-bold">{selectedOrder.clientRazonSocial}</p>
-                                <p className="text-[11px] text-slate-400 mt-0.5">{selectedOrder.direccionFisica || 'Sin dirección física especificada'}</p>
+                                <p className="text-[11px] text-slate-400">{selectedOrder.direccionFisica || 'Sin dirección física especificada'}</p>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-[#333639] text-xs">
-                                <div>
-                                    <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block">Tipo de Trabajo</span>
-                                    <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{selectedOrder.tipo}</span>
-                                </div>
-                                <div>
-                                    <span className="text-[10px] font-mono font-bold uppercase text-slate-400 block">Fecha Programada</span>
-                                    <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
-                                        {selectedOrder.fechaProgramada ? selectedOrder.fechaProgramada.replace('T', ' ').slice(0, 16) : 'Sin agendar'}
+                            {/* Programación & Asignación de Técnico (Editable inline) */}
+                            <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-[10px] font-mono font-bold uppercase text-amber-500">
+                                        Fecha Programada & Técnico Asignado
                                     </span>
+                                    {hasScheduleChanges && (
+                                        <span className="text-[10px] font-mono text-amber-500 font-bold">
+                                            Cambios sin guardar
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="block text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                            Fecha Programada
+                                        </label>
+                                        <input
+                                            type="date"
+                                            disabled={!canEditDate || saving}
+                                            value={detailDate}
+                                            onChange={(e) => setDetailDate(e.target.value)}
+                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono disabled:opacity-60"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-mono font-bold uppercase text-slate-500 dark:text-slate-400 mb-1">
+                                            Técnico Asignado {isInProgress ? '*' : ''}
+                                        </label>
+                                        <select
+                                            disabled={!canEditTech || saving}
+                                            value={detailTecnicoId || ''}
+                                            onChange={(e) => setDetailTecnicoId(e.target.value ? parseInt(e.target.value) : undefined)}
+                                            className="w-full text-xs p-2 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#1e2022] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono disabled:opacity-60"
+                                        >
+                                            {!isInProgress && <option value="">Sin técnico asignado</option>}
+                                            {technicians.map(t => (
+                                                <option key={t.id} value={t.id}>
+                                                    {t.nombre} {t.apellido} ({t.rol || t.role})
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+
+                                {canEditTech && hasScheduleChanges && (
+                                    <div className="flex justify-end">
+                                        <button
+                                            type="button"
+                                            disabled={saving}
+                                            onClick={handleSaveDetailSchedule}
+                                            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-heading font-bold text-xs uppercase transition-colors disabled:opacity-50"
+                                        >
+                                            <Save className="w-3.5 h-3.5" />
+                                            <span>{saving ? 'Guardando...' : 'Guardar Fecha / Técnico'}</span>
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Descripción */}
+                            <div>
+                                <span className="text-[11px] font-mono font-bold uppercase text-slate-600 dark:text-slate-400 block mb-1">
+                                    Tareas e Instrucciones Técnicas
+                                </span>
+                                <div className="p-3 bg-white dark:bg-[#141517] border border-slate-200 dark:border-[#333639] text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-sans">
+                                    {selectedOrder.descripcion || 'Sin descripción detallada.'}
                                 </div>
                             </div>
-                        </div>
 
-                        {/* Descripción */}
-                        <div>
-                            <span className="text-[11px] font-mono font-bold uppercase text-slate-600 dark:text-slate-400 block mb-1">
-                                Tareas e Instrucciones Técnicas
-                            </span>
-                            <div className="p-3 bg-white dark:bg-[#141517] border border-slate-200 dark:border-[#333639] text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-sans">
-                                {selectedOrder.descripcion || 'Sin descripción detallada.'}
+                            {detailError && (
+                                <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+                                    <AlertCircle className="w-4 h-4 shrink-0" />
+                                    <span>{detailError}</span>
+                                </div>
+                            )}
+
+                            {/* Acciones de Estado & Navegación */}
+                            {!isCompleted && !isCancelled && (
+                                <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-2.5">
+                                    <span className="text-[10px] font-mono font-bold uppercase text-amber-500 block">
+                                        Control de Estado Operativo
+                                    </span>
+
+                                    {!isInProgress && (!selectedOrder.fechaProgramada || !selectedOrder.tecnicoId || hasScheduleChanges) && (
+                                        <div className="flex items-start gap-1.5 text-[11px] font-mono text-amber-600 dark:text-amber-400">
+                                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                            <span>
+                                                {hasScheduleChanges
+                                                    ? 'Guardá los cambios de fecha/técnico antes de iniciar la visita.'
+                                                    : `Para iniciar la visita falta asignar: ${[
+                                                        !selectedOrder.fechaProgramada ? 'Fecha programada' : '',
+                                                        !selectedOrder.tecnicoId ? 'Técnico' : ''
+                                                    ].filter(Boolean).join(' y ')}.`}
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    <div className="flex flex-wrap gap-2">
+                                        {!isInProgress && (
+                                            <button
+                                                type="button"
+                                                disabled={!canStartOrder || saving}
+                                                onClick={() => handleStatusTransition(selectedOrder.id!, 'EN_CURSO')}
+                                                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-heading font-bold text-xs uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                                            >
+                                                <Play className="w-3.5 h-3.5" />
+                                                <span>Iniciar Visita (En Curso)</span>
+                                            </button>
+                                        )}
+                                        {isInProgress && (
+                                            <button
+                                                type="button"
+                                                disabled={saving}
+                                                onClick={() => handleStatusTransition(selectedOrder.id!, 'ASIGNADA')}
+                                                className="px-3 py-1.5 bg-slate-200 dark:bg-[#25282c] hover:bg-slate-300 dark:hover:bg-[#32363b] text-slate-700 dark:text-slate-200 font-heading font-bold text-xs uppercase transition-colors disabled:opacity-50"
+                                            >
+                                                Volver a Asignada
+                                            </button>
+                                        )}
+                                        {canUnscheduleOrder && (
+                                            <button
+                                                type="button"
+                                                disabled={saving}
+                                                onClick={() => handleUnschedule(selectedOrder.id!)}
+                                                className="px-3 py-1.5 border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 font-heading font-bold text-xs uppercase transition-colors disabled:opacity-50"
+                                            >
+                                                Desprogramar a Bandeja
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Botones de Pie */}
+                            <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-200 dark:border-[#333639]">
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedOrder(null)}
+                                        className="px-3 py-1.5 text-xs font-bold text-slate-400 hover:text-white rounded-none transition-colors"
+                                    >
+                                        Cerrar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={handleDeleteFromDetail}
+                                        className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-rose-500 hover:bg-rose-500/10 border border-rose-500/30 rounded-none transition-colors"
+                                        title="Eliminar Orden de Trabajo"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <span>Eliminar</span>
+                                    </button>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => navigate(`/work-orders/${selectedOrder.id}/report`)}
+                                    className={`flex items-center gap-1.5 px-4 py-1.5 text-white font-heading font-bold text-xs uppercase tracking-wider transition-colors ${
+                                        isInProgress
+                                            ? 'bg-emerald-600 hover:bg-emerald-500'
+                                            : isCompleted
+                                                ? 'bg-emerald-700 hover:bg-emerald-600'
+                                                : 'bg-slate-600 hover:bg-slate-500'
+                                    }`}
+                                >
+                                    <FileText className="w-3.5 h-3.5" />
+                                    <span>
+                                        {isInProgress
+                                            ? 'Completar Reporte de Campo'
+                                            : isCompleted
+                                                ? 'Ver Reporte Completado'
+                                                : 'Ver Ficha de Visita'}
+                                    </span>
+                                </button>
                             </div>
-                        </div>
-
-                        {/* Acciones de Estado & Navegación */}
-                        <div className="p-3 bg-slate-50 dark:bg-[#141517] border border-slate-200 dark:border-[#333639] space-y-2">
-                            <span className="text-[10px] font-mono font-bold uppercase text-amber-500 block">
-                                Control de Estado Operativo
-                            </span>
-                            <div className="flex flex-wrap gap-2">
-                                {selectedOrder.estado !== 'EN_CURSO' && selectedOrder.estado !== 'COMPLETADA' && (
-                                    <button
-                                        onClick={() => handleStatusTransition(selectedOrder.id!, 'EN_CURSO')}
-                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-heading font-bold text-xs uppercase transition-colors"
-                                    >
-                                        <Play className="w-3.5 h-3.5" />
-                                        <span>Iniciar Visita (En Curso)</span>
-                                    </button>
-                                )}
-                                {selectedOrder.estado !== 'PENDIENTE' && selectedOrder.estado !== 'COMPLETADA' && (
-                                    <button
-                                        onClick={() => handleStatusTransition(selectedOrder.id!, 'PENDIENTE')}
-                                        className="px-3 py-1.5 bg-slate-200 dark:bg-[#25282c] hover:bg-slate-300 text-slate-700 dark:text-slate-200 font-heading font-bold text-xs uppercase transition-colors"
-                                    >
-                                        Volver a Pendiente
-                                    </button>
-                                )}
-                                {selectedOrder.fechaProgramada && (
-                                    <button
-                                        onClick={() => handleUnschedule(selectedOrder.id!)}
-                                        className="px-3 py-1.5 border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 font-heading font-bold text-xs uppercase transition-colors"
-                                    >
-                                        Desprogramar a Bandeja
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Botones de Pie */}
-                        <div className="pt-2 flex items-center justify-between border-t border-slate-200 dark:border-[#333639]">
-                            <button
-                                onClick={() => setSelectedOrder(null)}
-                                className="px-3.5 py-1.5 text-xs font-bold text-slate-400 hover:text-white rounded-none transition-colors"
-                            >
-                                Cerrar
-                            </button>
-                            <button
-                                onClick={() => navigate(`/work-orders/${selectedOrder.id}/report`)}
-                                className="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-heading font-bold text-xs uppercase tracking-wider transition-colors"
-                            >
-                                <FileText className="w-3.5 h-3.5" />
-                                <span>Abrir Reporte de Campo</span>
-                            </button>
                         </div>
                     </div>
-                </div>
-            )}
+                );
+            })()}
 
             {/* Modal: Asignar a Día & Técnico */}
             {assignModal.open && (
@@ -1020,10 +1237,10 @@ export function WeeklyPlanner() {
                                     onChange={(e) => setAssignModal({ ...assignModal, tecnicoId: parseInt(e.target.value) || undefined })}
                                     className="w-full text-xs p-2.5 rounded-none border border-slate-300 dark:border-[#333639] bg-white dark:bg-[#141517] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 font-mono"
                                 >
-                                    <option value="">Sin técnico asignado (Pendiente)</option>
+                                    <option value="">Sin técnico asignado (queda en calendario como PENDIENTE)</option>
                                     {technicians.map(t => (
                                         <option key={t.id} value={t.id}>
-                                            {t.nombre} {t.apellido} ({t.role})
+                                            {t.nombre} {t.apellido} ({t.rol || t.role})
                                         </option>
                                     ))}
                                 </select>

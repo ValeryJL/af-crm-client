@@ -211,10 +211,17 @@ export const crmApi = {
     getWorkOrderById: (id: number) => apiClient.get<WorkOrderDto>(`/work-orders/${id}`),
     createWorkOrder: (wo: WorkOrderDto) => apiClient.post<WorkOrderDto>('/work-orders', wo),
     updateWorkOrder: (id: number, wo: Partial<WorkOrderDto>) => apiClient.put<WorkOrderDto>(`/work-orders/${id}`, wo),
-    scheduleWorkOrder: (id: number, fechaProgramada?: string, tecnicoId?: number) => {
+    scheduleWorkOrder: (
+        id: number,
+        fechaProgramada?: string,
+        tecnicoId?: number,
+        options?: { clearDate?: boolean; clearTecnico?: boolean }
+    ) => {
         const params = new URLSearchParams();
         if (fechaProgramada) params.append('fechaProgramada', fechaProgramada);
         if (tecnicoId) params.append('tecnicoId', tecnicoId.toString());
+        if (options?.clearDate) params.append('clearDate', 'true');
+        if (options?.clearTecnico) params.append('clearTecnico', 'true');
         return apiClient.patch<WorkOrderDto>(`/work-orders/${id}/schedule?${params.toString()}`);
     },
     updateWorkOrderStatus: (id: number, status: string) => apiClient.patch<WorkOrderDto>(`/work-orders/${id}/status?status=${status}`),
